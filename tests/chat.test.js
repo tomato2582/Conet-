@@ -259,3 +259,35 @@ test('使用量が届かなくても、本文が長ければ生成記録で上�
  const meta=events(r.out).find(e=>e.meta)?.meta
  assert.equal(meta.rounds,1)
 })
+
+const lfmThinking={data:[{...lfmModels.data[0],supported_parameters:['reasoning','include_reasoning']}]}
+
+test('思考だけで上限に達したら、思考メモを渡して思考なしで回答を作り直す',async()=>{
+ const bodies=[]
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(lfmThinking)
+ bodies.push(JSON.parse(init.body))
+ if(bodies.length===1)return stream([{choices:[{delta:{reasoning:'まず要件を整理する。'}}]},{choices:[{delta:{},finish_reason:'length'}],usage:{completion_tokens:8192}},'[DONE]'])
+ return stream([{choices:[{delta:{content:'回答本文です。'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{completion_tokens:50}},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',think:true,messages:[{role:'user',content:'長い文章を書いて'}]},freshKey())
+ assert.deepEqual(bodies[0].reasoning,{max_tokens:3276})
+ assert.deepEqual(bodies[1].reasoning,{enabled:false})
+ const last=bodies[1].messages.at(-1).content
+ assert.ok(last.startsWith('長い文章を書いて'))
+ assert.match(last,/考える過程が長すぎて/)
+ assert.match(last,/まず要件を整理する。/)
+ assert.equal(text(r.out),'回答本文です。')
+ assert.ok(events(r.out).some(e=>e.phase==='rethinking'))
+ assert.ok(!events(r.out).some(e=>e.error))
+})
+
+test('モデル別の思考の量を OpenRouter の reasoning に反映する',async()=>{
+ const sent=[]
+ mock((url,init)=>{if(url.includes('/models'))return json(lfmThinking);sent.push(JSON.parse(init.body));return stream([{choices:[{delta:{content:'ok'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])})
+ const key=freshKey()
+ await call({provider:'orKey',model:'liquid/lfm:free',think:true,thinkLevel:'low',messages:[{role:'user',content:'a'}]},key)
+ await call({provider:'orKey',model:'liquid/lfm:free',think:true,thinkLevel:'off',messages:[{role:'user',content:'a'}]},key)
+ await call({provider:'orKey',model:'liquid/lfm:free',think:false,messages:[{role:'user',content:'a'}]},key)
+ assert.deepEqual(sent.map(b=>b.reasoning),[{effort:'low'},{enabled:false},{enabled:false}])
+})

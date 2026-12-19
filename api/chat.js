@@ -156,17 +156,33 @@ module.exports=async(req,res)=>{
  }
  const body={model,messages,stream:true}
  const AUTO_ROUNDS=4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
+ const RETHINK_PROMPT='【重要】前回は考える過程が長すぎて、回答を書く前に出力上限に達しました。今回は考える過程を書かず（または数行に留め）、すぐに回答本文を書いてください。下の検討メモはあなた自身がすでに考えた内容です。これを踏まえて、回答を最後まで書き終えることを最優先してください。'
+ // 最後のユーザー発言に注記を足した messages を作る（画像付きの発言にも対応）
+ function withNote(list,note){
+ const copy=list.slice(),last={...copy.at(-1)}
+ last.content=Array.isArray(last.content)?[...last.content,{type:'text',text:note}]:String(last.content??'')+'\n\n'+note
+ copy[copy.length-1]=last
+ return copy
+ }
  const CONTINUE_PROMPT='あなたの直前の回答は出力上限で途切れました。途切れた位置の直後の文字から、続きだけをそのまま出力してください。前置き・挨拶・説明・すでに書いた部分の繰り返しは書かないでください。コードブロックの途中で途切れた場合は ``` を新しく書かず、コードの続きをそのまま書いてください。'
  if([1024,2048,4096,8192,16384,32768].includes(limit))body.max_tokens=limit
  if(free){
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
- if(verified.reason===true&&model!=='openrouter/free')body.reasoning={enabled:!!think}
+
  }
  if(free){body.stream_options={include_usage:true};body.usage={include:true}}
  // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
  const cap=verified?.out>0?verified.out:0
  if(cap&&body.max_tokens>cap)body.max_tokens=cap
- if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:!!think}
+ // 思考の量：モデル別の指定（off/low/medium/high）。自動のときは、思考が1回の上限を食いつぶさないよう上限の4割までに抑える
+ const thinkLevel=['off','low','medium','high'].includes(req.body.thinkLevel)?req.body.thinkLevel:''
+ const thinking=thinkLevel?thinkLevel!=='off':!!think
+ if(free&&verified?.reason===true&&model!=='openrouter/free'){
+ if(!thinking)body.reasoning={enabled:false}
+ else if(thinkLevel)body.reasoning={effort:thinkLevel}
+ else body.reasoning=(body.max_tokens||cap)?{max_tokens:Math.floor((body.max_tokens||cap)*0.4)}:{enabled:true}
+ }
+ if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:thinking}
  if(service==='deepseek'){
  body.thinking={type:think?'enabled':'disabled'}
  if(think)body.reasoning_effort=['low','high','max'].includes(req.body.effort)?req.body.effort:'high'
@@ -236,7 +252,7 @@ module.exports=async(req,res)=>{
  const timer=stopPath?setInterval(checkStop,3000):null
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
- let finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ let rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
  // 思考（推論）テキストを受け取ったらそのまま画面へ流す
  function think(text){
@@ -406,6 +422,18 @@ module.exports=async(req,res)=>{
  }
  }
  if(!cut)break
+ // 思考だけで上限に達し、回答本文が1文字も無い場合：ここまでの思考メモを渡し、思考を切って回答だけを書かせる
+ if(!result.content&&!resume&&reasoningText&&round<AUTO_ROUNDS&&Date.now()-began<AUTO_WINDOW&&rethinks<2){
+ rethinks++
+ body.messages=withNote(messages,RETHINK_PROMPT+'\n【これまでの検討メモ（末尾）】\n'+reasoningText.slice(-4000))
+ body.reasoning&&(body.reasoning={enabled:false})
+ if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
+ if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
+ rounds=round+1;roundStart=0;genId=''
+ finished=false;finishCode=undefined;nativeCode='';roundTokens=null;sent=false;tagMode=null;pending='';guard=null
+ emit({phase:'rethinking',round:rethinks})
+ continue
+ }
  // 出力上限で切れたら、同じ回答の続きを自動で生成してつなげる（提供元の上限より長い回答に対応）
  if(!result.content||round>=AUTO_ROUNDS||Date.now()-began>AUTO_WINDOW){
  result.error=round?'出力上限に達しました（自動で'+round+'回続きを生成しましたが、まだ途中です）。「続きを書く」でさらに続けられます':'出力上限に達しました。「続きを書く」で続きを生成できます（制作設定の「出力」でこのモデルの最大出力トークンを増やすと途切れにくくなります）'
@@ -420,7 +448,7 @@ module.exports=async(req,res)=>{
  finally{clearInterval(timer)}
  if(reasoningText){result.reasoning=reasoningText;result.thinkMs=thinkMs||(thinkStart?Date.now()-thinkStart:0)}
  // 切れ方の診断（画面の回答下に小さく表示）
- result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds}
+ result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length}
  emit({meta:result.meta})
  if(result.error)emit({error:result.error})
  emit('[DONE]')

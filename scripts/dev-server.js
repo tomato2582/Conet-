@@ -12,6 +12,7 @@ if(mock){
  const models={data:[
  {id:'mock/thinker:free',name:'Mock Thinker (free)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text','image'],output_modalities:['text']},supported_parameters:['reasoning']},
  {id:'mock/busy:free',name:'Mock Busy (429→OK)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/overthinker:free',name:'Mock Overthinker (thinks until cap)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning'],top_provider:{max_completion_tokens:20}},
  {id:'mock/coder:free',name:'Mock Coder (stops at cap like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:20}},
  {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
@@ -37,6 +38,12 @@ if(mock){
  await wait(700)
  if(think)for(const t of ['ユーザーは挨拶をしている。','\n返事は短く、','明るい雰囲気で。','\n日本語で答える。','\n例も1つ添えると親切かもしれない。'])
  {send({choices:[{delta:{reasoning:t}}]});await wait(450)}
+ if(body.model==='mock/overthinker:free'){
+ const last=JSON.stringify(body.messages.at(-1).content)
+ if(/考える過程が長すぎて/.test(last)){for(const t of ['思考メモを踏まえた','回答本文です。']){send({choices:[{delta:{content:t}}]});await wait(400)}send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5}})}
+ else{for(const t of ['ええと、','まず考える。','さらに考える…']){send({choices:[{delta:{reasoning:t}}]});await wait(400)}send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})}
+ c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
+ }
  const resumed=/^あなたの直前の回答は出力上限/.test(body.messages.at(-1)?.content||'')
  if(body.model==='mock/coder:free'&&resumed){
  for(const t of ['```js\n  console.lo','g(i)\n}\nconsole.log("done")\n```\n','続きの説明です。']){send({choices:[{delta:{content:t}}]});await wait(500)}

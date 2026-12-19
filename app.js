@@ -26,7 +26,9 @@ const LIMITS=[1024,2048,4096,8192,16384,32768]
 let limitDraft={}
 function limitFor(m){const v=m&&cfg.limits?.[uid(m)];return v===undefined||v===null?cfg.limit:v}
 const LENGTHS=[2000,4000,6000,10000,15000]
-let lengthDraft={}
+let lengthDraft={},thinkDraft={}
+const THINKS=[['','思考：共通設定（自動で抑制）'],['off','思考：オフ'],['low','思考：少なめ'],['medium','思考：普通'],['high','思考：多め']]
+const thinkFor=m=>m?cfg.thinks?.[uid(m)]||'':''
 // 回答の長さの指示（文字数）。自動＝そのモデルの1回の上限から余裕を持たせた文字数
 function lengthFor(m){
  if(!m)return 0
@@ -54,7 +56,9 @@ function renderModelLimits(){
   name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'')+(m.out?'　1回の上限 '+m.out+'トークン':'');name.title=m.id
   const limitSel=pickList([['','上限：共通に従う'],['0','上限：モデル標準'],...LIMITS.map(n=>[String(n),'上限：'+n])],limitDraft[id]===undefined?'':String(limitDraft[id]),shortName(m)+'の最大出力トークン',v=>{if(v==='')delete limitDraft[id];else limitDraft[id]=Number(v)})
   const lengthSel=pickList([['','長さ：自動'],['off','長さ：指示しない'],...LENGTHS.map(n=>[String(n),'長さ：約'+n+'字'])],lengthDraft[id]===undefined?'':String(lengthDraft[id]),shortName(m)+'の回答の長さ',v=>{if(v==='')delete lengthDraft[id];else lengthDraft[id]=v==='off'?'off':Number(v)})
-  pair.append(limitSel,lengthSel);row.append(name,pair);modelLimits.append(row)
+  const thinkSel=pickList(THINKS,thinkDraft[id]||'',shortName(m)+'の思考の量',v=>{if(v==='')delete thinkDraft[id];else thinkDraft[id]=v})
+  thinkSel.className='wide'
+  pair.append(thinkSel,limitSel,lengthSel);row.append(name,pair);modelLimits.append(row)
  }
 }
 const provider=()=>active()?.provider
@@ -863,7 +867,7 @@ function settings(i=0){
  dsEffort.value=deepEffort()
  draft=choices.slice();source=provider()||'orKey';findModel.value='';warn.textContent=''
  for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();keys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
- rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths}
+ rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths};thinkDraft={...cfg.thinks}
  refsList.replaceChildren();(cfg.refs||[]).forEach(addRef)
  ruleEditor.replaceChildren();(cfg.buttons||[]).forEach(addRule)
  if(!ruleEditor.children.length)addRule()
@@ -883,7 +887,7 @@ save.onclick=async()=>{
  if(!bank){warn.textContent=bankPreview.textContent;return}
  }
  if(editingBank&&bulkMode&&replaceBank.checked&&cfg.bank?.length&&serializeWords(bank)!==serializeWords(cfg.bank)&&!confirm('現在のワードバンク全'+cfg.bank.length+'件を、入力した'+bank.length+'件で置き換えますか？'))return
- let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft},lengths:{...lengthDraft}}
+ let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft},lengths:{...lengthDraft},thinks:{...thinkDraft}}
  try{
  save.disabled=true
  const values={tavKey:tavKey.value.trim()}
@@ -1050,6 +1054,7 @@ async function consume(response,m){
  if(e.phase==='thinking'||d?.reasoning_content||d?.reasoning)m.phase='思考中'
  if(e.phase==='searching')m.phase='Web検索中'
  if(e.phase==='waiting')m.phase='応答待ち'
+ if(e.phase==='rethinking'){m.cont=0;m.phase='思考が長すぎて上限に達したため、思考を切って回答を作成中'}
  if(e.phase==='continuing'){m.cont=e.round;m.phase='出力上限のため続きを自動生成中（'+e.round+'回目）'}
  if(e.phase==='retrying')m.phase='混雑のため再接続中（'+(e.attempt||2)+'回目）'
  if(d?.content){m.content+=d.content;m.phase=m.cont?'回答中（自動で続きを生成 '+m.cont+'回目）':'回答中'}
@@ -1228,7 +1233,7 @@ function render(el,m){
  if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
  if(m.content&&!m.failed)actions.append(copyMessage(m))
- if(latest&&m.meta){const d=m.meta,info=document.createElement('small');info.className='endInfo';info.textContent='終了 '+(d.finish||'—')+(d.native&&d.native!==d.finish?'/'+d.native:'')+' ・ 出力 '+(d.tokens??'?')+(d.cap?'/'+d.cap:'')+'トークン'+(d.rounds?' ・ 自動継続 '+d.rounds+'回':'');info.title='回答の終わり方（不具合の調査用）';actions.append(info)}
+ if(latest&&m.meta){const d=m.meta,info=document.createElement('small');info.className='endInfo';info.textContent='終了 '+(d.finish||'—')+(d.native&&d.native!==d.finish?'/'+d.native:'')+' ・ 出力 '+(d.tokens??'?')+(d.cap?'/'+d.cap:'')+'トークン'+(d.thought?' ・ 思考 '+d.thought+'字':'')+(d.rethinks?' ・ 思考やり直し '+d.rethinks+'回':'')+(d.rounds-(d.rethinks||0)>0?' ・ 自動継続 '+(d.rounds-(d.rethinks||0))+'回':'');info.title='回答の終わり方（不具合の調査用）';actions.append(info)}
  if(latest&&m.content&&!m.failed){
  const more=action('続きを書く',()=>extendReply(false))
  more.className='regen';more.title='この回答の続きを生成して、同じ回答につなげます'
@@ -1793,8 +1798,11 @@ async function submitChat(random){
  payload.messages.at(-1).content+='\n\n【今回の追加指定】選択中のボタン '+JSON.stringify(names)+' の説明にある全'+names.length+'件の指示を反映してください。'
  }
  // Reinforce only this request. Never append settings to the stored conversation or web query.
- const budget=lengthFor(active())
+ const budget=lengthFor(active()),level=service==='dsKey'?'':thinkFor(active())
+ if(level)payload.thinkLevel=level
+ const thinkingOn=level?level!=='off':!!payload.think
  if(budget)payload.messages.at(-1).content+=lengthNote(budget)
+ if(thinkingOn&&level!=='high'&&level!=='medium')payload.messages.at(-1).content+='\n\n【考え方】考える過程（思考）は要点だけにして短く済ませ、回答本文を書く余裕を残してください。'
  if(custom)payload.messages.at(-1).content+='\n\n【回答時の最優先条件・再掲】以下は同じ共通カスタム指示です。今回の依頼に適用し、複数案では各案で守ってください。\n'+custom+'\n【再掲ここまで】'
  if(attachment){
  const last=payload.messages.at(-1)
