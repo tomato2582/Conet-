@@ -63,6 +63,8 @@ pre button:hover{background:#ffffff20}
 <h4>NVIDIA</h4><div id=nvList></div><div class=row><button onclick="addKey('nvKey')">＋ キー追加</button><a href=https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>OrcaRouter</h4><div id=ocList></div><div class=row><button onclick="addKey('ocKey')">＋ キー追加</button><a href=https://www.orcarouter.ai/ja/models/orcarouter/free target=_blank rel=noreferrer>公式サイト ↗</a></div>
 <p>NVIDIAとOrcaRouterは、認証に加えて短いテスト応答まで確認します。NVIDIAは無料枠（回数制限あり）で使える会話モデルだけを一覧に出します。OpenRouterの無料モデルが「404」になる場合は、OpenRouterの Settings → Privacy で無料モデル向けのデータ方針を許可してください。各自のキーを登録してください。履歴と設定はこのブラウザ内で共通です。</p>
+<h4>Vercel AI Gateway ・ クレジット消費</h4><div id=vgList></div><div class=row><button onclick="addKey('vgKey')">＋ キー追加</button><a href=https://vercel.com/ai-gateway target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<p>Vercel AI Gateway は、モデルごとの料金でクレジットを消費します（Vercelの無料クレジットでも使えます）。モデル一覧には100万トークンあたりの料金と「無料クレジット可／有料クレジットのみ」を表示します（キー登録後に判定）。回答の下に今回の消費と利用後の残りクレジットを表示します。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>Tavily ・ 外部Web検索</h4><div class=row><input type=password id=tavKey autocomplete=off placeholder="Tavily APIキー"><button id=testSearch>接続確認</button></div><small id=tavStatus role=status></small><a href="https://app.tavily.com/" target=_blank rel=noreferrer>キー取得 ↗</a>
 <p>回答と検索語の作成時に、会話・カスタム指示・話し方・ボタン・ワードバンク・参考プロンプトをVercel経由で選択中のAIに送ります。オフの項目も全文を送信します。履歴と指示はこのブラウザに保存します。</p></div>
@@ -74,7 +76,7 @@ pre button:hover{background:#ffffff20}
 <label id=generalThinking class=setting><span>思考モード<small>対応するモデルで推論を有効にします。</small></span><input type=checkbox id=think></label>
 <label class=setting><span>Web検索を必須にする<small>選択中のモデルを追加で1回呼び出し、依頼・会話履歴・今回の添付画像・制作条件から検索語を作ります。検索語はDeepSeek公式では専用検索API、その他はTavilyに送信します。失敗・0件なら生成を中止します。DeepSeekでは検索語作成のトークン料金と検索成功1回 $0.00075 が生成料金に加わります。</small></span><input type=checkbox id=webSearch></label>
 <h4>出力</h4><label>最大出力トークン（共通）<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
-<p>モデルごとに「思考」「上限」「長さ」を設定できます。「思考」は考える過程の量です。思考が長いモデル（LFMなど）は、思考だけで1回の上限を使い切ると回答が書けないため、「少なめ」か「オフ」がおすすめです。共通設定のままでも、思考は1回の上限の4割までに抑え、思考だけで上限に達したときは思考を切って自動で回答を作り直します。「長さ」はAIに回答の文字数の目安を伝え、途中で切れずに書き終えるよう促します。「自動」はそのモデルの1回の上限から目安を決めます（例：上限8192トークンなら約10000字）。</p><div id=modelLimits></div>
+<p>モデルごとに「思考」「上限」「長さ」を設定できます。「思考」は考える過程の量で、共通設定のままなら今までどおりです。思考が長いモデル（LFMなど）は「少なめ」がおすすめです（オフにできないモデルは自動で指定を外します）。思考だけで1回の上限に達したときは、考えた内容を渡して回答を自動で作り直します。「長さ」を選ぶと、AIに回答の文字数の目安を伝えます（初期設定は指示しない）。</p><div id=modelLimits></div>
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
 <div class=row><h4 id=countModels>使用中</h4><button id=reloadModels class=end>↻ 一覧を更新</button></div>
@@ -556,4 +558,4 @@ main #tabs:after{content:'';flex:100 1 0}
 .messageActions .regen{color:#176858}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
 </style>
-<script src="/app.js?v=42"></script><script src="/computer.js?v=37"></script></html>
+<script src="/app.js?v=43"></script><script src="/computer.js?v=37"></script></html>

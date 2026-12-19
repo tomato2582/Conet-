@@ -262,7 +262,7 @@ test('使用量が届かなくても、本文が長ければ生成記録で上�
 
 const lfmThinking={data:[{...lfmModels.data[0],supported_parameters:['reasoning','include_reasoning']}]}
 
-test('思考だけで上限に達したら、思考メモを渡して思考なしで回答を作り直す',async()=>{
+test('思考だけで上限に達したら、思考メモを渡して思考を短めにして回答を作り直す（思考オフは送らない）',async()=>{
  const bodies=[]
  mock((url,init)=>{
  if(url.includes('/models'))return json(lfmThinking)
@@ -271,8 +271,8 @@ test('思考だけで上限に達したら、思考メモを渡して思考な�
  return stream([{choices:[{delta:{content:'回答本文です。'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{completion_tokens:50}},'[DONE]'])
  })
  const r=await call({provider:'orKey',model:'liquid/lfm:free',think:true,messages:[{role:'user',content:'長い文章を書いて'}]},freshKey())
- assert.deepEqual(bodies[0].reasoning,{max_tokens:3276})
- assert.deepEqual(bodies[1].reasoning,{enabled:false})
+ assert.deepEqual(bodies[0].reasoning,{enabled:true})
+ assert.deepEqual(bodies[1].reasoning,{effort:'low'})
  const last=bodies[1].messages.at(-1).content
  assert.ok(last.startsWith('長い文章を書いて'))
  assert.match(last,/考える過程が長すぎて/)
@@ -290,4 +290,50 @@ test('モデル別の思考の量を OpenRouter の reasoning に反映する',a
  await call({provider:'orKey',model:'liquid/lfm:free',think:true,thinkLevel:'off',messages:[{role:'user',content:'a'}]},key)
  await call({provider:'orKey',model:'liquid/lfm:free',think:false,messages:[{role:'user',content:'a'}]},key)
  assert.deepEqual(sent.map(b=>b.reasoning),[{effort:'low'},{enabled:false},{enabled:false}])
+})
+
+test('思考の指定を受け付けないモデルには、指定を外して送り直す',async()=>{
+ const sent=[]
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(lfmThinking)
+ const b=JSON.parse(init.body);sent.push(b)
+ if(b.reasoning)return json({error:{message:'Reasoning cannot be disabled for this model'}},400)
+ return stream([{choices:[{delta:{content:'ok'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',think:false,messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(sent.length,2);assert.equal(sent[1].reasoning,undefined)
+ assert.equal(text(r.out),'ok')
+})
+
+const vgModels={object:'list',data:[
+ {id:'openai/gpt-x-mini',name:'GPT X mini',type:'language',max_tokens:32000,tags:['reasoning'],modalities:{input:['text','image'],output:['text']},pricing:{input:'0.00000015',output:'0.0000006'},model_eligibility:{status:'eligible'}},
+ {id:'anthropic/claude-x',name:'Claude X',type:'language',max_tokens:64000,tags:[],modalities:{input:['text'],output:['text']},pricing:{input:'0.000003',output:'0.000015'},model_eligibility:{status:'ineligible',reason:'Requires paid credits'}},
+ {id:'openai/image-x',name:'Image',type:'image',modalities:{input:['text'],output:['image']},pricing:{image:'0.04'}}]}
+
+test('Vercel AI Gateway：一覧に料金と無料クレジット可否を付け、会話モデルだけを返す',async()=>{
+ mock(url=>{assert.ok(url.startsWith('https://ai-gateway.vercel.sh/v1/models?include_availability'));return json(vgModels)})
+ const r=await call({provider:'vgKey',catalog:true},freshKey())
+ const {models}=JSON.parse(r.out)
+ assert.equal(models.length,2)
+ assert.deepEqual(models[0].price,{in:0.15,out:0.6,cache:null})
+ assert.equal(models[0].credit,'free');assert.equal(models[1].credit,'paid');assert.equal(models[1].creditNote,'Requires paid credits')
+ assert.equal(models[0].rate,'有料');assert.equal(models[0].out,32000)
+})
+
+test('Vercel AI Gateway：回答後に消費額と残りクレジットを返す',async()=>{
+ mock(url=>{
+ if(url.includes('/models'))return json(vgModels)
+ if(url.endsWith('/credits'))return json({balance:'4.25',total_used:'0.75'})
+ return stream([{choices:[{delta:{content:'こんにちは'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:1000,completion_tokens:2000}},'[DONE]'])
+ })
+ const r=await call({provider:'vgKey',model:'openai/gpt-x-mini',messages:[{role:'user',content:'hi'}]},freshKey())
+ const meta=events(r.out).find(e=>e.meta).meta
+ assert.equal(meta.cost.usd,0.00135);assert.equal(meta.cost.estimated,true)
+ assert.deepEqual(meta.balance,{amount:4.25,currency:'USD',used:0.75})
+})
+
+test('Vercel AI Gateway：接続確認で残りクレジットを返す',async()=>{
+ mock(url=>{assert.ok(url.endsWith('/credits'));return json({balance:'5.00',total_used:'0'})})
+ const r=await call({provider:'vgKey',check:true,model:''},freshKey())
+ assert.equal(r.code,200);assert.equal(JSON.parse(r.out).balance.amount,5)
 })

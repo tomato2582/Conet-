@@ -16,15 +16,21 @@ if(mock){
  {id:'mock/coder:free',name:'Mock Coder (stops at cap like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:20}},
  {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
- let busy=0
+ let busy=0,vgSpent=0
  global.fetch=async(url,init={})=>{
  const u=String(url)
- if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com/.test(u))return real(url,init)
+ if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh/.test(u))return real(url,init)
  const auth=init.headers?.Authorization||''
  if(auth.endsWith(' bad'))return json({error:{message:'invalid key'}},401)
+ if(u.includes('ai-gateway.vercel.sh')){
+ if(u.includes('/models'))return json({object:'list',data:[
+ {id:'openai/gpt-mock-mini',name:'GPT Mock mini',type:'language',max_tokens:16000,tags:['reasoning'],modalities:{input:['text','image'],output:['text']},pricing:{input:'0.00000015',output:'0.0000006'},...(auth?{model_eligibility:{status:'eligible'}}:{})},
+ {id:'anthropic/claude-mock',name:'Claude Mock',type:'language',max_tokens:64000,tags:[],modalities:{input:['text'],output:['text']},pricing:{input:'0.000003',output:'0.000015'},...(auth?{model_eligibility:{status:'ineligible',reason:'Requires paid credits'}}:{})}]})
+ if(u.endsWith('/credits'))return json({balance:(4.9-vgSpent).toFixed(6),total_used:(0.1+vgSpent).toFixed(6)})
+ }
  if(/\/models(\/user)?$/.test(u))return json(models)
  if(u.endsWith('/key'))return json({data:{label:'mock'}})
- if(u.endsWith('/user/balance'))return json({is_available:true,balance_infos:[{}]})
+ if(u.endsWith('/user/balance'))return json({is_available:true,balance_infos:[{currency:'USD',total_balance:'9.87'}]})
  if(!u.endsWith('/chat/completions'))return json({},404)
  const body=JSON.parse(init.body)
  if(!body.stream)return json({choices:[{message:{content:'OK'}}]})
@@ -56,6 +62,7 @@ if(mock){
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }
+ if(u.includes('ai-gateway'))vgSpent+=0.00135
  for(const t of ['こんにちは！','モックの応答です。\n\n','```js\nconsole.log("hi")\n```\n','以上です。']){send({choices:[{delta:{content:t}}]});await wait(300)}
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close()

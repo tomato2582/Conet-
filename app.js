@@ -11,15 +11,21 @@ let cfg=JSON.parse(localStorage.conetPrefs||'{}'),editAt=-1
 cfg.unified??=!!cfg.search&&!!cfg.external
 const providers={
  orKey:[orList,'openrouter/free'],dsKey:[dsList,'deepseek-flash'],
- nvKey:[nvList,'nvidia/nemotron-3.5-super-vl-120b-a12b'],ocKey:[ocList,'orcarouter/free']
+ nvKey:[nvList,'nvidia/nemotron-3.5-super-vl-120b-a12b'],ocKey:[ocList,'orcarouter/free'],vgKey:[vgList,'']
 }
-const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter'}
+const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter',vgKey:'Vercel AI'}
+// 料金表示（Vercel：100万トークンあたりの米ドル）と、クレジット制の残り
+const usd=n=>n==null||!Number.isFinite(n)?'?':n===0?'$0':n<0.01?'$'+Number(n.toPrecision(2)):'$'+(Math.round(n*100)/100).toFixed(2)
+const priceText=m=>m.price?'入力'+usd(m.price.in)+'・出力'+usd(m.price.out)+'／100万トークン':''
+const creditText=m=>m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
+const money=b=>b?(b.currency==='CNY'?'¥':'$')+b.amount.toFixed(Math.abs(b.amount)<100?4:2)+(b.currency&&!['USD','CNY'].includes(b.currency)?' '+b.currency:''):''
 const uid=m=>m.provider+'|'+m.id
 let choices=JSON.parse(localStorage.conetModels||'[]'),draft=[],source='orKey',vault={},requestNumber=0
 choices=choices.filter(m=>{
  if(m.provider==='dsKey')return ['deepseek-flash','deepseek-v4-pro'].includes(m.id)
+ if(m.provider==='vgKey')return m.chat!==false
  return m.rate==='無料'&&m.chat!==false&&['orKey','nvKey','ocKey'].includes(m.provider)
-}).map(m=>({...m,rate:m.provider==='dsKey'?'有料':'無料'}))
+}).map(m=>({...m,rate:m.provider==='dsKey'||m.provider==='vgKey'?'有料':'無料'}))
 localStorage.conetModels=JSON.stringify(choices)
 const active=()=>choices.find(m=>uid(m)===model.value)
 const LIMITS=[1024,2048,4096,8192,16384,32768]
@@ -27,17 +33,13 @@ let limitDraft={}
 function limitFor(m){const v=m&&cfg.limits?.[uid(m)];return v===undefined||v===null?cfg.limit:v}
 const LENGTHS=[2000,4000,6000,10000,15000]
 let lengthDraft={},thinkDraft={}
-const THINKS=[['','思考：共通設定（自動で抑制）'],['off','思考：オフ'],['low','思考：少なめ'],['medium','思考：普通'],['high','思考：多め']]
+const THINKS=[['','思考：共通設定に従う'],['off','思考：オフ'],['low','思考：少なめ'],['medium','思考：普通'],['high','思考：多め']]
 const thinkFor=m=>m?cfg.thinks?.[uid(m)]||'':''
 // 回答の長さの指示（文字数）。自動＝そのモデルの1回の上限から余裕を持たせた文字数
 function lengthFor(m){
  if(!m)return 0
  const v=cfg.lengths?.[uid(m)]
- if(v==='off')return 0
- if(typeof v==='number'&&v>0)return v
- const caps=[limitFor(m),m.out].filter(n=>n>0)
- if(!caps.length)return 0
- return Math.max(2000,Math.round(Math.min(...caps)*1.2/1000)*1000)
+ return typeof v==='number'&&v>0?v:0
 }
 function lengthNote(n){return '\n\n【出力の長さ】この回答は全体でおよそ'+n+'文字以内に収めてください。収まりそうにない場合は、優先度の高い内容に絞って簡潔にまとめ、途中で切れずに最後まで書き終えることを最優先してください。コードも必要な部分に絞ってください。'}
 function pickList(options,value,label,onchange){
@@ -55,7 +57,7 @@ function renderModelLimits(){
   row.className='limitRow';row.classList.toggle('now',id===now);pair.className='limitPair'
   name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'')+(m.out?'　1回の上限 '+m.out+'トークン':'');name.title=m.id
   const limitSel=pickList([['','上限：共通に従う'],['0','上限：モデル標準'],...LIMITS.map(n=>[String(n),'上限：'+n])],limitDraft[id]===undefined?'':String(limitDraft[id]),shortName(m)+'の最大出力トークン',v=>{if(v==='')delete limitDraft[id];else limitDraft[id]=Number(v)})
-  const lengthSel=pickList([['','長さ：自動'],['off','長さ：指示しない'],...LENGTHS.map(n=>[String(n),'長さ：約'+n+'字'])],lengthDraft[id]===undefined?'':String(lengthDraft[id]),shortName(m)+'の回答の長さ',v=>{if(v==='')delete lengthDraft[id];else lengthDraft[id]=v==='off'?'off':Number(v)})
+  const lengthSel=pickList([['','長さ：指示しない'],...LENGTHS.map(n=>[String(n),'長さ：約'+n+'字'])],typeof lengthDraft[id]==='number'?String(lengthDraft[id]):'',shortName(m)+'の回答の長さ',v=>{if(v==='')delete lengthDraft[id];else lengthDraft[id]=v==='off'?'off':Number(v)})
   const thinkSel=pickList(THINKS,thinkDraft[id]||'',shortName(m)+'の思考の量',v=>{if(v==='')delete thinkDraft[id];else thinkDraft[id]=v})
   thinkSel.className='wide'
   pair.append(thinkSel,limitSel,lengthSel);row.append(name,pair);modelLimits.append(row)
@@ -63,8 +65,8 @@ function renderModelLimits(){
 }
 const provider=()=>active()?.provider
 const vision=()=>!!active()&&active().image===true
-const serviceOrder=['orKey','nvKey','ocKey','dsKey']
-const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':' · 無料のみ（送信時確認）')
+const serviceOrder=['orKey','nvKey','ocKey','vgKey','dsKey']
+const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':k==='vgKey'?' Gateway · クレジット消費':' · 無料のみ（送信時確認）')
 // Approximate family order based on the Dec 2026 Artificial Analysis v5 leaderboard.
 // Routes and untested families have separate buckets.
 const families=[
@@ -128,7 +130,7 @@ model.onclick=()=>{
  heading.textContent=groupTitle(k);group.append(heading)
  for(const m of members){
  const row=document.createElement('button'),selected=uid(m)===model.value
- row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'');row.title=m.id;row.setAttribute('aria-pressed',String(selected))
+ row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(m.provider==='vgKey'?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
  if(members.some(other=>other!==m&&shortName(other)===shortName(m)))row.textContent+=' · '+m.id
  if(selected)focusRow=row
  row.onclick=()=>{model.value=uid(m);localStorage.conetSelected=model.value;paintSelection();modelMenu.close();refresh()}
@@ -177,7 +179,7 @@ function drawModels(){
  row.className='modelRow'
  const on=draft.some(d=>uid(d)===uid(m))
  label.textContent=shortName(m)
- info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+m.rate+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')
+ info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'?creditText(m)+' ・ '+priceText(m):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')
  b.textContent=on?'−':'＋';b.className=on?'minus':''
  b.ariaLabel=m.id+(on?'を解除':'を追加')
  b.onclick=()=>change(m)
@@ -206,12 +208,12 @@ async function loadModels(){
  if(!r.ok)continue
  const data=await r.json()
  if(seq!==requestNumber)return
- const unique=new Map(data.models.filter(m=>m.rate==="無料").map(m=>[m.id,{...m,provider:service}]))
+ const unique=new Map(data.models.filter(m=>service==='vgKey'||m.rate==="無料").map(m=>[m.id,{...m,provider:service}]))
  draft=draft.map(m=>m.provider===service?(unique.get(m.id)||{...m,unavailable:true}):m)
  if(!unique.size){loadInfo.textContent='無料の会話モデルを確認できません。料金情報のないモデルは除外します。';drawModels();return}
  available=Array.from(unique.values())
 
- loadInfo.textContent='無料 '+available.length+'件 ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')
+ loadInfo.textContent=(service==='vgKey'?'会話モデル '+available.length+'件（無料クレジット可 '+available.filter(m=>m.credit==='free').length+'件）':'無料 '+available.length+'件')+' ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')
  drawModels();return
  }catch{if(seq!==requestNumber)return}
  }
@@ -289,7 +291,7 @@ function addKey(ds,key=''){
  ?(info.inference?'✓ 認証・応答とも確認OK（会話モデル '+info.count+'件）'
  :info.count===0?'△ 認証OK ・ 利用できる会話モデルがありません'
  :'△ 認証OK ・ テスト応答を得られませんでした'+(info.status?'（'+info.status+'）':''))
- :'✓ 認証成功')
+ :'✓ 認証成功'+(info.balance&&Number.isFinite(info.balance.amount)?' ・ 残り '+money(info.balance):''))
  :r.status===402?'残高不足':r.status===401?'確認失敗 ・ APIキーが無効です':r.status===403?'確認失敗 ・ 利用権限がありません':r.status===429?'確認失敗 ・ 混雑または利用上限です。少し待って再確認してください':'確認失敗 ・ '+r.status
  }catch{status.textContent='通信に失敗しました'}finally{test.disabled=input.disabled=false}
  }
@@ -1226,7 +1228,11 @@ function render(el,m){
  if(m.problem){const info=document.createElement('small');info.textContent=m.problem;el.append(info)}
  if(m.planCost){const info=document.createElement('small');info.textContent='検索語作成 ・ '+m.planCost;el.append(info)}
  if(m.searchProvider==='DeepSeek'){const fee=document.createElement('small');fee.textContent='Web検索 $0.00075 USD（生成料金とは別）';el.append(fee)}
- if(m.cost){let info=document.createElement('small');info.textContent=m.cost;el.append(info)}
+ {
+ const spentText=m.cost||(m.meta?.cost?'今回の消費 約'+usd(m.meta.cost.usd)+(m.meta.cost.estimated?'（料金表から推定）':''):'')
+ const line=[spentText,m.meta?.balance?'利用後の残り '+money(m.meta.balance):''].filter(Boolean).join(' ・ ')
+ if(line){let info=document.createElement('small');info.className='spend';info.textContent=line;el.append(info)}
+ }
  if(m.role==='assistant'){
  const i=current.indexOf(m),u=current[i-1]
  const latest=i>0&&i===current.length-1&&u?.role==='user'
@@ -1710,8 +1716,7 @@ async function extendReply(auto){
  feed.querySelectorAll('.regen,.endInfo').forEach(b=>b.remove())
  const view={role:'assistant',content:before,reasoning:'',started:Date.now(),phase:'続きを生成中'+(auto?'（自動 '+m.ext+'/'+AUTO_EXTEND+'）':''),cont:0}
  foreground=view;mountLive(el,view)
- const payload={provider:service,reason:active().reason,model:modelName,messages:messagesFor(chat.slice(0,-1)),think:false,limit:limitFor(active()),resume:before.slice(-6000),resumeFence:((before.match(/```/g)||[]).length%2===1)}
- if(service==='dsKey')payload.effort='low'
+ const payload={provider:service,reason:active().reason,model:modelName,messages:messagesFor(chat.slice(0,-1)),...thinkingOptions(service),...(service!=='dsKey'&&thinkFor(active())?{thinkLevel:thinkFor(active())}:{}),limit:limitFor(active()),resume:before.slice(-6000),resumeFence:((before.match(/```/g)||[]).length%2===1)}
  let r
  try{
  for(let i=0;i<pool.length;i++){
@@ -1721,7 +1726,11 @@ async function extendReply(auto){
  if(!r.ok)throw Error(await errorText(r,modelName))
  await consume(r,view)
  m.content=view.content
- if(view.meta)m.meta=view.meta
+ if(view.meta){
+ const prev=m.meta?.cost
+ m.meta={...view.meta}
+ if(prev&&view.meta.cost)m.meta.cost={...view.meta.cost,usd:Math.round((prev.usd+view.meta.cost.usd)*1e7)/1e7,estimated:prev.estimated||view.meta.cost.estimated}
+ }
  if(view.problem&&view.content!==before)m.problem=view.problem
  else if(view.content===before)m.problem=view.problem||'続きを生成できませんでした'
  }catch(e){
@@ -1729,7 +1738,6 @@ async function extendReply(auto){
  m.problem=busy?.signal.aborted?'生成を停止しました':e.message||problem
  }finally{
  busy=null;foreground=null
- delete m.cost
  persist()
  render(el,m)
  if(m.problem)notice.textContent=m.problem
@@ -1802,7 +1810,7 @@ async function submitChat(random){
  if(level)payload.thinkLevel=level
  const thinkingOn=level?level!=='off':!!payload.think
  if(budget)payload.messages.at(-1).content+=lengthNote(budget)
- if(thinkingOn&&level!=='high'&&level!=='medium')payload.messages.at(-1).content+='\n\n【考え方】考える過程（思考）は要点だけにして短く済ませ、回答本文を書く余裕を残してください。'
+ if(thinkingOn&&level==='low')payload.messages.at(-1).content+='\n\n【考え方】考える過程（思考）は要点だけにして短く済ませ、回答本文を書く余裕を残してください。'
  if(custom)payload.messages.at(-1).content+='\n\n【回答時の最優先条件・再掲】以下は同じ共通カスタム指示です。今回の依頼に適用し、複数案では各案で守ってください。\n'+custom+'\n【再掲ここまで】'
  if(attachment){
  const last=payload.messages.at(-1)

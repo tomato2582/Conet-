@@ -32,7 +32,8 @@ module.exports=async(req,res)=>{
  ['orKey',['openrouter','https://openrouter.ai/api/v1']],
  ['ocKey',['orca','https://api.orcarouter.ai/v1']],
  ['nvKey',['nvidia','https://integrate.api.nvidia.com/v1']],
- ['dsKey',['deepseek','https://api.deepseek.com']]
+ ['dsKey',['deepseek','https://api.deepseek.com']],
+ ['vgKey',['vercel','https://ai-gateway.vercel.sh/v1']]
  ])
  const source=req.body?.provider||({'openrouter/free':'orKey','orcarouter/free':'ocKey','nvidia/nemotron-3.5-super-vl-120b-a12b':'nvKey','deepseek-flash':'dsKey','deepseek-v4-pro':'dsKey'})[model]
  if(!routes.has(source))return res.status(400).end()
@@ -46,6 +47,7 @@ module.exports=async(req,res)=>{
  const nvidiaVision=/(?:^|[\/_.-])(?:vl|vlm|vila|neva)(?:$|[\/_.-])|vision|multimodal|llama-4|gemma-[34]|cosmos-reason|kimi-k2[.]5/i
  let verified
  function allowed(id,x){
+ if(service==='vercel')return (x.type??'language')==='language'&&!x.deprecated_at
  const price=x.pricing??{}
  const zero=v=>v===0||typeof v==='string'&&/^0+(?:[.]0+)?$/.test(v.trim())
  if(x.is_free===false||x.paid===true||x.is_paid===true||x.chat===false)return false
@@ -60,6 +62,34 @@ module.exports=async(req,res)=>{
  if(Array.isArray(x.endpoints)&&!x.endpoints.some(e=>typeof e==='string'&&/chat\/completions\/?$/.test(e)))return false
  if(/(?:^|[\/_.-])(embed(?:ding|dings)?|rerank(?:er)?|moderation|tts|whisper)(?:$|[\/_.:-])/i.test(id))return false
  return true
+ }
+ // 残りクレジット（Vercel AI Gateway）／残高（DeepSeek）
+ async function balanceOf(auth){
+ try{
+ if(service==='vercel'){
+ const r=await fetch(base+'/credits',{headers:{Authorization:auth,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)})
+ if(!r.ok)return null
+ const c=await r.json()
+ const amount=Number(c.balance)
+ return Number.isFinite(amount)?{amount,currency:'USD',used:Number(c.total_used)||null}:null
+ }
+ if(service==='deepseek'){
+ const r=await fetch(base+'/user/balance',{headers:{Authorization:auth,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)})
+ if(!r.ok)return null
+ const info=(await r.json()).balance_infos?.[0]
+ const amount=Number(info?.total_balance)
+ return info&&Number.isFinite(amount)?{amount,currency:info.currency||'USD'}:null
+ }
+ }catch{}
+ return null
+ }
+ if(check&&service==='vercel'){
+ if(!req.headers.authorization)return res.status(401).end()
+ const r=await fetch(base+'/credits',{headers:{Authorization:req.headers.authorization,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)}).catch(()=>null)
+ if(!r)return res.status(502).end()
+ if(!r.ok)return res.status(r.status).end()
+ const c=await r.json().catch(()=>({}))
+ return res.json({ok:true,balance:{amount:Number(c.balance),currency:'USD'}})
  }
  if(req.body.catalog&&service==='deepseek')return res.json({models:deep.map((id,i)=>({id,name:i?'DeepSeek V4 Pro':'DeepSeek Flash',rate:'有料',image:!i,chat:true,reason:true}))})
  if(!req.body.catalog&&(typeof model!=='string'||!model.trim()||model.length>512))return res.status(400).end()
@@ -76,7 +106,8 @@ module.exports=async(req,res)=>{
  let r=null
  try{
  const get=path=>fetch(base+path,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
- r=await get(free&&headers.Authorization?'/models/user':'/models')
+ r=await get(free&&headers.Authorization?'/models/user':service==='vercel'&&headers.Authorization?'/models?include_availability':'/models')
+ if(service==='vercel'&&headers.Authorization&&!r.ok&&r.status!==401&&r.status!==403)r=await get('/models')
  if(free&&headers.Authorization&&[404,405].includes(r.status))r=await get('/models')
  if(r.ok){
  const data=await r.json(),items=data.data??data.models??data
@@ -110,13 +141,18 @@ module.exports=async(req,res)=>{
  if(!x)return null
  const id=typeof x==='string'?x:x.id||x.model
  if(typeof id!=='string'||!id.trim())return null
- const arch=x.architecture||{},input=arch.input_modalities||x.input_modalities,output=arch.output_modalities||x.output_modalities
+ const arch=x.architecture||{},input=arch.input_modalities||x.input_modalities||x.modalities?.input,output=arch.output_modalities||x.output_modalities||x.modalities?.output
  if(!allowed(id,x))return null
  if(Array.isArray(output)&&!output.includes('text')||Array.isArray(input)&&!input.includes('text'))return null
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
- const rate='無料'
+ const rate=service==='vercel'?'有料':'無料'
+ // Vercel：100万トークンあたりの料金と、このキー（チーム）で使えるか（無料クレジット可／有料クレジットのみ）
+ const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
+ const price=service==='vercel'?{in:perM(x.pricing?.input),out:perM(x.pricing?.output),cache:perM(x.pricing?.input_cache_read)}:undefined
+ const elig=x.model_eligibility
+ const credit=service!=='vercel'||!elig?undefined:elig.status==='eligible'?'free':'paid'
  const image=Array.isArray(input)?input.includes('image'):service==='nvidia'&&nvidiaVision.test(id)?true:['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
- return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens)||undefined}
+ return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):Array.isArray(x.tags)?x.tags.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens||(service==='vercel'?x.max_tokens:0))||undefined,price,credit,creditNote:typeof elig?.reason==='string'?elig.reason.slice(0,120):undefined}
  }).filter(Boolean)
  if(req.body.catalog)return res.json({models})
  verified=models.find(m=>m.id===model)
@@ -132,7 +168,7 @@ module.exports=async(req,res)=>{
  return res.json({ok:true,listing:true,count:models.length,inference:!!answer?.choices?.length,model:target.id,status:p.status})
  }catch{return res.json({ok:true,listing:true,count:models.length,inference:false,model:target.id})}
  }
- if(!verified)return res.status(422).json({error:'無料の会話モデルとして確認できません'})
+ if(!verified)return res.status(422).json({error:service==='vercel'?'Vercel AI Gateway の会話モデルとして確認できません':'無料の会話モデルとして確認できません'})
  }
  }catch{return res.status(502).json({error:'モデル一覧を取得できませんでした'})}
  }
@@ -152,11 +188,12 @@ module.exports=async(req,res)=>{
  const r=await fetch(base+(free?'/key':'/user/balance'),{...options,signal:AbortSignal.timeout(12000)})
  if(!r.ok)return res.status(r.status).end()
  const info=await r.json()
- return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos})
+ const b=!free&&info.balance_infos?.[0]
+ return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos,...(b&&Number.isFinite(Number(b.total_balance))?{balance:{amount:Number(b.total_balance),currency:b.currency||'USD'}}:{})})
  }
  const body={model,messages,stream:true}
  const AUTO_ROUNDS=4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
- const RETHINK_PROMPT='【重要】前回は考える過程が長すぎて、回答を書く前に出力上限に達しました。今回は考える過程を書かず（または数行に留め）、すぐに回答本文を書いてください。下の検討メモはあなた自身がすでに考えた内容です。これを踏まえて、回答を最後まで書き終えることを最優先してください。'
+ const RETHINK_PROMPT='【重要】前回は考える過程が長すぎて、回答を書く前に出力上限に達しました。今回は考える過程を数行に留め、すぐに回答本文を書いてください。下の検討メモはあなた自身がすでに考えた内容です。これを踏まえて、回答を最後まで書き終えることを最優先してください。'
  // 最後のユーザー発言に注記を足した messages を作る（画像付きの発言にも対応）
  function withNote(list,note){
  const copy=list.slice(),last={...copy.at(-1)}
@@ -174,13 +211,12 @@ module.exports=async(req,res)=>{
  // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
  const cap=verified?.out>0?verified.out:0
  if(cap&&body.max_tokens>cap)body.max_tokens=cap
- // 思考の量：モデル別の指定（off/low/medium/high）。自動のときは、思考が1回の上限を食いつぶさないよう上限の4割までに抑える
+ // 思考の量：モデル別の指定（off/low/medium/high）。共通設定のときは従来どおり思考モードのオン／オフだけを伝える
  const thinkLevel=['off','low','medium','high'].includes(req.body.thinkLevel)?req.body.thinkLevel:''
  const thinking=thinkLevel?thinkLevel!=='off':!!think
- if(free&&verified?.reason===true&&model!=='openrouter/free'){
+ if((free||service==='vercel')&&verified?.reason===true&&model!=='openrouter/free'){
  if(!thinking)body.reasoning={enabled:false}
- else if(thinkLevel)body.reasoning={effort:thinkLevel}
- else body.reasoning=(body.max_tokens||cap)?{max_tokens:Math.floor((body.max_tokens||cap)*0.4)}:{enabled:true}
+ else body.reasoning=thinkLevel?{effort:thinkLevel}:{enabled:true}
  }
  if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:thinking}
  if(service==='deepseek'){
@@ -192,8 +228,6 @@ module.exports=async(req,res)=>{
  function continuing(prior){
  const tail=prior.length>CONTINUE_TAIL?'（前半は省略）…'+prior.slice(-CONTINUE_TAIL):prior
  body.messages=[...messages,{role:'assistant',content:tail},{role:'user',content:CONTINUE_PROMPT}]
- if(body.reasoning)body.reasoning={enabled:false}
- if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
  if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
  }
  if(resume)continuing(resume)
@@ -252,7 +286,8 @@ module.exports=async(req,res)=>{
  const timer=stopPath?setInterval(checkStop,3000):null
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
- let rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ const spent={in:0,out:0,cached:0,cost:0}
+ let droppedReasoning=false,rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
  // 思考（推論）テキストを受け取ったらそのまま画面へ流す
  function think(text){
@@ -322,7 +357,12 @@ module.exports=async(req,res)=>{
  if(choice?.finish_reason)finishCode=choice.finish_reason
  if(choice?.native_finish_reason)nativeCode=String(choice.native_finish_reason)
  if(typeof event.id==='string'&&event.id)genId=event.id
- if(event.usage){result.usage=event.usage;roundTokens=event.usage.completion_tokens;emit({usage:event.usage})}
+ if(event.usage){
+ result.usage=event.usage;roundTokens=event.usage.completion_tokens;emit({usage:event.usage})
+ spent.in+=Number(event.usage.prompt_tokens)||0;spent.out+=Number(event.usage.completion_tokens)||0;spent.cached+=Number(event.usage.prompt_tokens_details?.cached_tokens)||0
+ }
+ const gw=Number(event.usage?.cost??event.provider_metadata?.gateway?.cost??event.providerMetadata?.gateway?.cost)
+ if(Number.isFinite(gw)&&gw>0)spent.cost+=gw
  const thought=typeof d.reasoning_content==='string'&&d.reasoning_content?d.reasoning_content:typeof d.reasoning==='string'&&d.reasoning?d.reasoning:Array.isArray(d.reasoning_details)?d.reasoning_details.map(x=>typeof x?.text==='string'?x.text:typeof x?.summary==='string'?x.summary:'').join(''):typeof d.thinking==='string'?d.thinking:''
  if(thought)think(thought)
  else if(d.reasoning_details?.length||d.thinking){if(!thinkStart)thinkStart=Date.now();if(!reasoning)emit({phase:'thinking'});reasoning=true}
@@ -368,6 +408,8 @@ module.exports=async(req,res)=>{
  if(!upstream.ok){
  const raw=await upstream.text().catch(()=>'')
  const detail=upstreamMessage(raw)
+ // 思考の指定（オフ・量）を受け付けないモデルは、指定を外して1度だけ送り直す
+ if([400,422].includes(upstream.status)&&body.reasoning&&!droppedReasoning&&!/context|too long|too many/i.test(raw)){droppedReasoning=true;delete body.reasoning;attempt--;continue}
  if([400,413,422].includes(upstream.status)&&(upstream.status===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
  if(!job&&!begun)return res.status(413).json({error:'モデルの入力上限を超えました'})
  result.error='モデルの入力上限を超えたため、内容を省略せず生成を中止しました。長い入力に対応するモデルを選んでください。'
@@ -426,8 +468,8 @@ module.exports=async(req,res)=>{
  if(!result.content&&!resume&&reasoningText&&round<AUTO_ROUNDS&&Date.now()-began<AUTO_WINDOW&&rethinks<2){
  rethinks++
  body.messages=withNote(messages,RETHINK_PROMPT+'\n【これまでの検討メモ（末尾）】\n'+reasoningText.slice(-4000))
- body.reasoning&&(body.reasoning={enabled:false})
- if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
+ // 思考をオフにできないモデルがあるため、思考の設定は変えずに「すぐ回答を書く」指示と検討メモで作り直す
+ if(body.reasoning?.enabled===true||body.reasoning?.effort)body.reasoning={effort:'low'}
  if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
  rounds=round+1;roundStart=0;genId=''
  finished=false;finishCode=undefined;nativeCode='';roundTokens=null;sent=false;tagMode=null;pending='';guard=null
@@ -449,6 +491,17 @@ module.exports=async(req,res)=>{
  if(reasoningText){result.reasoning=reasoningText;result.thinkMs=thinkMs||(thinkStart?Date.now()-thinkStart:0)}
  // 切れ方の診断（画面の回答下に小さく表示）
  result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length}
+ // Vercel：今回の消費（提供元の報告、無ければ料金表×トークン数）。クレジット制は利用後の残りも添える
+ if(service==='vercel'){
+ const p=verified?.price||{}
+ const est=((spent.in-spent.cached)*(p.in||0)+spent.cached*(p.cache??p.in??0)+spent.out*(p.out||0))/1e6
+ const cost=spent.cost||est
+ if(cost>0||spent.in||spent.out)result.meta.cost={usd:Math.round(cost*1e7)/1e7,estimated:!spent.cost,in:spent.in,out:spent.out}
+ }
+ if((service==='vercel'||service==='deepseek')&&(spent.in||spent.out||result.content)){
+ const b=await balanceOf(usedKey||pool[0])
+ if(b)result.meta.balance=b
+ }
  emit({meta:result.meta})
  if(result.error)emit({error:result.error})
  emit('[DONE]')
