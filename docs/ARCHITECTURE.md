@@ -1,0 +1,119 @@
+# Conet の仕組み
+
+## 全体像
+
+```
+ブラウザ（index.html + app.js + computer.js）
+   │  POST /api/chat   Authorization: Bearer <利用者のAPIキー>
+   ▼
+Vercel Functions（api/*.js, Node.js, CommonJS）
+   │  OpenAI互換の /chat/completions をストリーミングで中継
+   ▼
+OpenRouter / NVIDIA / OrcaRouter / DeepSeek
+```
+
+- フレームワークもビルドもありません。静的ファイル＋ `api/` の関数だけです。
+- APIキーはサーバーに保存しません。ブラウザの IndexedDB `conet-vault` に AES-GCM で暗号化して保存し、送信ごとにヘッダーで渡します。
+
+## 提供元（api/chat.js の `routes`）
+
+| キー名 | 提供元 | ベースURL | 備考 |
+|---|---|---|---|
+| `orKey` | OpenRouter | `https://openrouter.ai/api/v1` | 無料モデル（`:free` かつ料金0）だけ許可。`HTTP-Referer`/`X-Title` を付与 |
+| `nvKey` | NVIDIA | `https://integrate.api.nvidia.com/v1` | `/models` に料金情報が無いので、IDで会話用でないモデル（embed, rerank, guard…）を除外 |
+| `ocKey` | OrcaRouter | `https://api.orcarouter.ai/v1` | `orcarouter/free` |
+| `dsKey` | DeepSeek公式 | `https://api.deepseek.com` | 有料。`deepseek-flash` と `deepseek-v4-pro` のみ。思考レベル `low/high/max` |
+
+## /api/chat の動き
+
+リクエスト本文（JSON）の主な項目：
+
+| 項目 | 意味 |
+|---|---|
+| `provider` | `orKey` などのキー名 |
+| `model` | モデルID |
+| `messages` | OpenAI形式の会話 |
+| `think` / `effort` | 思考モードのオン・オフ／DeepSeek の思考レベル |
+| `limit` | 最大出力トークン（1024/2048/4096/8192） |
+| `catalog: true` | モデル一覧だけ返す |
+| `check: true` | 接続確認だけ行う |
+| `job`, `live`, `extra` | バックグラウンド生成（下記） |
+
+処理の順番：
+
+1. **モデル一覧の確認**（DeepSeek以外）。提供元の `/models` を見て、無料の会話モデルか確かめます。
+   - 一覧は関数インスタンス内で **10分キャッシュ** します（キーごと）。
+   - 取得に失敗したら最大3回まで再試行します（429/5xx/通信エラー）。それでも駄目なら6時間以内の古い一覧を使います。
+   - それも無い場合、`openrouter/free` や `…:free` など無料と分かるIDなら送信を続けます。そうでなければエラーを返します。
+2. **生成**。`/chat/completions` を `stream:true` で呼び出します。
+   - 429・5xx・通信エラー・90秒たっても応答が始まらない場合は、**同じキーで最大3回**、0.8秒→2.5秒と待って再試行します（`Retry-After` があれば従います）。OpenRouter の「1日の上限」は再試行しません。
+   - 受信が150秒止まったら打ち切ります。
+   - 失敗したキーは、次のキー（同じ提供元に複数登録した場合）に切り替えます。
+3. **ブラウザへの送信**（Server-Sent Events）。1行ずつ `data: {...}` を送ります。
+
+| イベント | 意味 |
+|---|---|
+| `{"phase":"waiting"}` | 応答待ち |
+| `{"phase":"thinking"}` | 思考が始まった |
+| `{"reasoning":"..."}` | 思考の本文（少しずつ） |
+| `{"thinkMs":1234}` | 思考にかかった時間（回答本文が始まった時点） |
+| `{"phase":"retrying","attempt":2}` | 混雑などで再接続中 |
+| `{"phase":"searching"}` | 提供元側でWeb検索中 |
+| `{"choices":[{"delta":{"content":"..."}}]}` | 回答本文 |
+| `{"usage":{...}}` | トークン使用量 |
+| `{"error":"..."}` | エラー（日本語の説明つき） |
+| `{"heartbeat":true}` | 生存確認（バックグラウンド時 12秒ごと） |
+| `[DONE]` | 終了 |
+
+思考の取り出し元：`delta.reasoning`（OpenRouter）、`delta.reasoning_content`（DeepSeek/NVIDIA）、`delta.reasoning_details`、本文先頭の `<think>…</think>`（Qwen系など）。
+
+エラー時（バックグラウンドでない場合）は HTTP ステータスと `{"error":"説明"}` を返します。画面はこの説明をそのまま表示します。
+
+## バックグラウンド生成
+
+アプリ設定「バックグラウンドで生成」がオン（既定）の場合：
+
+1. ブラウザが `job`（UUID）を付けて送信します。
+2. サーバーは `waitUntil` で生成を続け、結果を Vercel Blob の `answers/<sha256(ブラウザID)>/<job>.json` に保存します（思考は最大3万文字）。
+3. 画面を閉じても生成は続きます。次に開いた時、`/api/result?id=<job>` を8秒ごとに確認して結果を取り込みます。
+4. 停止ボタンは `/api/result` に POST して `<job>.stop` を置き、生成側が3秒ごとに確認して止まります。
+5. 7日たった結果は `/api/cleanup`（毎日 18:00 UTC の cron）が削除します。
+
+ブラウザID は localStorage `conetBrowser` のランダムUUIDで、`X-Conet-Browser` ヘッダーで送ります。
+
+## ブラウザ内の保存場所
+
+| 場所 | 中身 |
+|---|---|
+| localStorage `conet` | 全会話（配列の配列）。思考は1回答あたり最大2万文字まで保存 |
+| localStorage `conetPrefs` | 設定（カスタム指示、話し方、ボタン、ワードバンク、思考モードなど） |
+| localStorage `conetModels` | 選んだモデルの一覧 |
+| localStorage `conetRandom` | 完全ランダムの設定 |
+| localStorage `conetBrowser` | ブラウザID |
+| localStorage `bg` | バックグラウンド生成のオン・オフ |
+| localStorage `conetLastChat`, `conetSelected`, `conetTools`, `conetScale`, `conetNewChatButtons` | 画面の状態 |
+| localStorage `conetDraft:<会話ID>` | 入力中の下書き |
+| IndexedDB `conet-vault` | 暗号化したAPIキー |
+| IndexedDB（photos） | 添付画像 |
+
+## app.js の主な関数
+
+| 関数 | 役割 |
+|---|---|
+| `submitChat(random)` | 送信の本体。検索→生成→保存まで |
+| `consume(response,m)` | SSE を読んで `m.content` / `m.reasoning` / `m.phase` を更新 |
+| `mountLive` / `paintLive` | 生成中の表示（思考欄、段階表示、経過時間、文字数）。1秒ごとに更新 |
+| `render(el,m)` | 完成したメッセージの表示（コード欄のコピー、思考の過程、やり直しボタン） |
+| `complete(chat,m,result)` | 生成完了の処理（バックグラウンドの結果もここ） |
+| `regenerate(u)` | 最新の依頼をもう一度生成（編集と同じ仕組みなので「…」から元に戻せる） |
+| `pollJobs()` | バックグラウンド結果の確認 |
+| `loadModels()` / `drawModels()` | モデル一覧の取得と表示 |
+| `addKey(ds)` | APIキー欄と接続確認 |
+| `settings(i)` | 設定画面を開く（i はタブ番号） |
+
+## 変更するときの注意
+
+- `index.html` の CSS は何度も追記されてきたため、後ろのブロックほど優先されます。新しいスタイルは末尾の `<style id=v36>` に足してください。
+- 画面のファイルを変えたら `index.html` 末尾の `?v=` を上げてください。
+- `api/chat.js` を変えたら `npm test` を実行してください。
+- 本番ドメインは変えないでください（README 参照）。

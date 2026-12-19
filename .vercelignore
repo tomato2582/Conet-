@@ -1,0 +1,5 @@
+tests
+scripts
+docs
+*.md
+node_modules

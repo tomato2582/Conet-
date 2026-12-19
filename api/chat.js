@@ -1,3 +1,26 @@
+// /api/chat — すべてのAI提供元への中継（ストリーミング・バックグラウンド実行・接続確認・モデル一覧）
+// 詳しい仕様は docs/ARCHITECTURE.md を参照
+const crypto=require('crypto')
+// モデル一覧のキャッシュ（同じ関数インスタンス内で再利用）。毎回の送信で /models を取りに行くと
+// OpenRouter が混雑した時に送信そのものが失敗するため、10分は再利用し、失敗時は6時間以内の古い一覧で代用する
+const catalogCache=globalThis.__conetCatalog||(globalThis.__conetCatalog=new Map())
+const CATALOG_FRESH=10*60*1000,CATALOG_STALE=6*60*60*1000
+const TRANSIENT=[408,425,429,500,502,503,504,520,522,524,529]
+// テストでは CONET_RETRY_SCALE=0 で待ち時間を無くす
+const sleep=ms=>new Promise(r=>setTimeout(r,ms*Number(process.env.CONET_RETRY_SCALE??1)))
+const digest=s=>crypto.createHash('sha256').update(String(s||'')).digest('hex').slice(0,32)
+// 提供元のエラーメッセージを短く安全な文字列にする（キーらしき文字列は伏せる）
+function upstreamMessage(raw){
+ let text=''
+ try{const j=typeof raw==='string'?JSON.parse(raw):raw;text=j?.error?.metadata?.raw||j?.error?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
+ if(typeof text!=='string')text=JSON.stringify(text)
+ return text.replace(/(sk|nvapi|tvly)-[\w-]{6,}/gi,'***').replace(/\s+/g,' ').trim().slice(0,240)
+}
+function retryDelay(response,attempt){
+ const after=Number(response?.headers?.get?.('retry-after'))
+ if(after>0&&after<=8)return after*1000
+ return [800,2500,5000][attempt]||5000
+}
 module.exports=async(req,res)=>{
 
  res.setHeader('Cache-Control','no-store')
@@ -14,6 +37,8 @@ module.exports=async(req,res)=>{
  const [service,base]=routes.get(source)
  const free=service==='openrouter'
  const deep=['deepseek-flash','deepseek-v4-pro']
+ // OpenRouter 推奨のアプリ識別ヘッダー（混雑時の扱いや統計に使われる）
+ const appHeaders=free?{'HTTP-Referer':'https://conet-panda.vercel.app','X-Title':'Conet'}:{}
  // NVIDIA API Catalog の /models には料金・入出力形式の情報が無いため、ID から会話用でないモデルを除外する
  const nvidiaSkip=/(embed|rerank|retriev|guard|safety|reward|moderation|parse|ocr|clip|asr|tts|whisper|parakeet|canary|riva|deplot|kosmos|flux|diffusion|sdxl|bge|grounding|detector|segment|esm2|molmim|diffdock|genmol|alphafold|openfold|proteinmpnn|evo2|maisi|vista3d|audio2face|fourcastnet|corrdiff)/i
  const nvidiaVision=/(?:^|[\/_.-])(?:vl|vlm|vila|neva)(?:$|[\/_.-])|vision|multimodal|llama-4|gemma-[34]|cosmos-reason|kimi-k2[.]5/i
@@ -38,15 +63,47 @@ module.exports=async(req,res)=>{
  if(!req.body.catalog&&(typeof model!=='string'||!model.trim()||model.length>512))return res.status(400).end()
  if(service==='deepseek'&&!deep.includes(model))return res.status(400).end()
  if(service!=='deepseek'&&!(check&&free)){
- const headers={Accept:'application/json'}
+ const headers={Accept:'application/json',...appHeaders}
  if(req.headers.authorization)headers.Authorization=req.headers.authorization
+ const cacheKey=service+':'+digest(headers.Authorization)
+ async function listModels(){
+ const cached=catalogCache.get(cacheKey)
+ if(!req.body.catalog&&!check&&cached&&Date.now()-cached.time<CATALOG_FRESH)return {items:cached.items}
+ let status=502
+ for(let attempt=0;attempt<3;attempt++){
+ let r=null
  try{
- const get=path=>fetch(base+path,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
- let r=await get(free&&headers.Authorization?'/models/user':'/models')
+ const get=path=>fetch(base+path,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
+ r=await get(free&&headers.Authorization?'/models/user':'/models')
  if(free&&headers.Authorization&&[404,405].includes(r.status))r=await get('/models')
- if(!r.ok)return res.status(r.status).end()
+ if(r.ok){
  const data=await r.json(),items=data.data??data.models??data
- if(!Array.isArray(items))return res.status(502).end()
+ if(Array.isArray(items)){
+ catalogCache.set(cacheKey,{time:Date.now(),items})
+ if(catalogCache.size>200)catalogCache.delete(catalogCache.keys().next().value)
+ return {items}
+ }
+ status=502
+ }else{
+ status=r.status
+ if([401,403].includes(status))return {status}
+ if(!TRANSIENT.includes(status))break
+ }
+ }catch{status=502}
+ if(attempt<2)await sleep(retryDelay(r,attempt))
+ }
+ if(cached&&Date.now()-cached.time<CATALOG_STALE)return {items:cached.items,stale:true}
+ return {status}
+ }
+ try{
+ const listed=await listModels()
+ if(!listed.items){
+ // 一覧が取れなくても、無料と明示されたIDなら送信を続ける（推論の有無などは送らない）
+ const knownFree=!req.body.catalog&&!check&&(free?model==='openrouter/free'||/:free$/.test(model):service==='nvidia'?!nvidiaSkip.test(model):model==='orcarouter/free')
+ if(!knownFree||[401,403].includes(listed.status))return res.status(listed.status||502).json({error:'モデル一覧を取得できませんでした（'+(listed.status||502)+'）'})
+ verified={id:model,image:null,reason:null,unlisted:true}
+ }else{
+ const items=listed.items
  const models=items.map(x=>{
  if(!x)return null
  const id=typeof x==='string'?x:x.id||x.model
@@ -73,14 +130,15 @@ module.exports=async(req,res)=>{
  return res.json({ok:true,listing:true,count:models.length,inference:!!answer?.choices?.length,model:target.id,status:p.status})
  }catch{return res.json({ok:true,listing:true,count:models.length,inference:false,model:target.id})}
  }
- if(!verified)return res.status(422).end()
- }catch{return res.status(502).end()}
+ if(!verified)return res.status(422).json({error:'無料の会話モデルとして確認できません'})
+ }
+ }catch{return res.status(502).json({error:'モデル一覧を取得できませんでした'})}
  }
 
  if(!req.headers.authorization)return res.status(401).end()
  if(!check&&(!Array.isArray(messages)||!messages.length))return res.status(400).end()
- if(!check&&(model==='orcarouter/free'||model==='deepseek-v4-pro'||verified&&verified.image!==true)&&messages.some(m=>typeof m?.content!=='string'))return res.status(400).end()
- const options={redirect:'error',headers:{Authorization:req.headers.authorization,'Content-Type':'application/json'}}
+ if(!check&&(model==='orcarouter/free'||model==='deepseek-v4-pro'||verified&&!verified.unlisted&&verified.image!==true)&&messages.some(m=>typeof m?.content!=='string'))return res.status(400).end()
+ const options={redirect:'error',headers:{...appHeaders,Authorization:req.headers.authorization,'Content-Type':'application/json'}}
  try{
  if(check&&service==='orca'){
  const probe={model,messages:[{role:'user',content:'Reply OK'}],stream:false,max_tokens:16}
@@ -127,18 +185,24 @@ module.exports=async(req,res)=>{
  saveResult=result=>put(folder+job+'.json',JSON.stringify({...result,time:Date.now()}),{access:'private',addRandomSuffix:false,contentType:'application/json'})
  }
  const pool=[req.headers.authorization,...(job?req.body.extra||[]:[]).map(k=>'Bearer '+k)]
- function explain(code){
- const note={400:'モデルが入力形式や設定を受け付けませんでした',401:'APIキーが無効です',402:'残高またはアカウントの利用条件を確認してください',403:'利用権限またはデータ設定を確認してください',404:'利用可能な接続先がありません。配信状況やプライバシー設定を確認してください',413:'入力上限を超えました',429:'利用上限または混雑です。時間をおいて再試行してください',502:'提供元の応答エラーです',503:'モデルが一時的に利用できません'}[code]
- return model+' ('+code+') '+(note||'モデルの提供元でエラーが発生しました')
+ function explain(code,detail=''){
+ const note={400:'モデルが入力形式や設定を受け付けませんでした',401:'APIキーが無効です',402:'残高またはアカウントの利用条件を確認してください',403:'利用権限またはデータ設定を確認してください',404:'利用可能な接続先がありません。配信状況やプライバシー設定を確認してください',408:'提供元の応答が時間内に始まりませんでした',413:'入力上限を超えました',429:'利用上限または混雑です。時間をおいて再試行してください',500:'提供元の内部エラーです',502:'提供元の応答エラーです',503:'モデルが一時的に利用できません',504:'提供元の応答がタイムアウトしました'}[code]
+ let hint=''
+ if(free&&code===404&&/data policy|privacy|guardrail|no endpoints/i.test(detail))hint='　OpenRouter の Settings → Privacy で無料モデル向けのデータ方針を許可すると使える場合があります。'
+ else if(free&&code===429&&/per-day|daily/i.test(detail))hint='　無料モデルの1日の上限に達しました（日本時間9時ごろリセット）。'
+ else if(free&&code===429)hint='　無料モデルは混雑しやすいため、少し待つか別のモデルを選んでください。'
+ return model+' ('+code+') '+(note||'モデルの提供元でエラーが発生しました')+(detail?'　詳細: '+detail:'')+hint
  }
+ let begun=false
  function begin(){
  res.setHeader('Content-Type','text/event-stream; charset=utf-8')
  res.setHeader('Cache-Control','no-store, no-transform')
  res.setHeader('X-Accel-Buffering','no')
+ begun=true
  emit({phase:'waiting'})
  }
  function emit(data){
- if(!live||res.destroyed||res.writableEnded)return
+ if(!live||!begun||res.destroyed||res.writableEnded)return
  try{res.write('data: '+(typeof data==='string'?data:JSON.stringify(data))+'\n\n');res.flush?.()}catch{}
  }
  async function run(){
@@ -156,54 +220,117 @@ module.exports=async(req,res)=>{
  const timer=stopPath?setInterval(checkStop,3000):null
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
- let finished=false,reasoning=false,finishCode
+ let finished=false,reasoning=false,finishCode,reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ const REASON_CAP=30000
+ // 思考（推論）テキストを受け取ったらそのまま画面へ流す
+ function think(text){
+ if(!text)return
+ if(!thinkStart)thinkStart=Date.now()
+ if(!reasoning)emit({phase:'thinking'})
+ reasoning=true;sent=true
+ if(reasoningText.length<REASON_CAP)reasoningText+=text.slice(0,REASON_CAP-reasoningText.length)
+ emit({reasoning:text})
+ }
+ function answer(text){
+ if(!text)return
+ if(thinkStart&&!thinkMs){thinkMs=Date.now()-thinkStart;emit({thinkMs})}
+ reasoning=false;sent=true
+ result.content+=text
+ emit({choices:[{delta:{content:text}}]})
+ }
+ // 本文の先頭に <think>…</think> を書くモデル（Qwen系など）は思考部分を分けて扱う
+ let tagMode=null,pending=''
+ function content(text){
+ if(tagMode===false)return answer(text)
+ pending+=text
+ if(tagMode===null){
+ const t=pending.replace(/^\s+/,'')
+ if(!t||'<think>'.startsWith(t))return
+ if(!t.startsWith('<think>')){tagMode=false;const all=pending;pending='';return answer(all)}
+ tagMode=true;pending=t.slice(7)
+ }
+ const end=pending.indexOf('</think>')
+ if(end>=0){
+ think(pending.slice(0,end))
+ const rest=pending.slice(end+8).replace(/^\s+/,'')
+ pending='';tagMode=false
+ return answer(rest)
+ }
+ const keep=Math.min(8,pending.length)
+ think(pending.slice(0,pending.length-keep))
+ pending=pending.slice(pending.length-keep)
+ }
+ function flush(){
+ if(!pending)return
+ const rest=pending;pending=''
+ if(tagMode===true)think(rest);else answer(rest)
+ }
  function accept(line){
  if(!line.startsWith('data:'))return
  const str=line.slice(5).trim()
  if(!str)return
  if(str==='[DONE]'){finished=true;return}
  const event=JSON.parse(str)
- if(event.error){result.error=explain(Number(event.error.code)||502);finished=true;return}
+ if(event.error){result.error=explain(Number(event.error.code)||502,upstreamMessage(event));finished=true;return}
  const choice=event.choices?.[0],d=choice?.delta||choice?.message||{}
  if(choice?.finish_reason)finishCode=choice.finish_reason
  if(event.usage){result.usage=event.usage;emit({usage:event.usage})}
- if(d.reasoning_content||d.reasoning||d.reasoning_details?.length||d.thinking){
- if(!reasoning)emit({phase:'thinking'})
- reasoning=true
- }
+ const thought=typeof d.reasoning_content==='string'&&d.reasoning_content?d.reasoning_content:typeof d.reasoning==='string'&&d.reasoning?d.reasoning:Array.isArray(d.reasoning_details)?d.reasoning_details.map(x=>typeof x?.text==='string'?x.text:typeof x?.summary==='string'?x.summary:'').join(''):typeof d.thinking==='string'?d.thinking:''
+ if(thought)think(thought)
+ else if(d.reasoning_details?.length||d.thinking){if(!thinkStart)thinkStart=Date.now();if(!reasoning)emit({phase:'thinking'});reasoning=true}
  if(d.tool_calls?.some(t=>t.function?.name?.includes('search'))||d.web_search_results)emit({phase:'searching'})
- if(typeof d.content==='string'&&d.content){
- reasoning=false
- result.content+=d.content
- emit({choices:[{delta:{content:d.content}}]})
- }
+ if(typeof d.content==='string'&&d.content)content(d.content)
  }
  try{
- for(const Authorization of pool){
+ keys:for(const Authorization of pool){
+ for(let attempt=0;attempt<3;attempt++){
  signal.throwIfAborted()
- const upstream=await fetch(base+'/chat/completions',{...options,headers:{...options.headers,Authorization},method:'POST',body:JSON.stringify(body),signal})
+ // 応答ヘッダーが90秒届かない・受信が150秒止まった場合は、その接続を打ち切る
+ const head=new AbortController(),stall=new AbortController()
+ const headTimer=setTimeout(()=>head.abort(),90000)
+ let upstream
+ try{
+ upstream=await fetch(base+'/chat/completions',{...options,headers:{...options.headers,Authorization},method:'POST',body:JSON.stringify(body),signal:AbortSignal.any([signal,head.signal,stall.signal])})
+ }catch(e){
+ clearTimeout(headTimer)
+ if(signal.aborted)throw e
+ result.error=head.signal.aborted?explain(408):'APIに接続できませんでした（通信エラー）'
+ if(attempt<2){emit({phase:'retrying',attempt:attempt+2});await sleep(retryDelay(null,attempt));continue}
+ if(!job&&!begun)return res.status(head.signal.aborted?504:502).json({error:result.error})
+ continue keys
+ }
+ clearTimeout(headTimer)
  if(!upstream.ok){
- if([400,413,422].includes(upstream.status)){
- const reason=await upstream.text().catch(()=>'')
- if(upstream.status===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(reason)){
- if(!job)return res.status(413).end()
+ const raw=await upstream.text().catch(()=>'')
+ const detail=upstreamMessage(raw)
+ if([400,413,422].includes(upstream.status)&&(upstream.status===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
+ if(!job&&!begun)return res.status(413).json({error:'モデルの入力上限を超えました'})
  result.error='モデルの入力上限を超えたため、内容を省略せず生成を中止しました。長い入力に対応するモデルを選んでください。'
- break
+ break keys
  }
+ result.error=explain(upstream.status,detail)
+ // 一時的な混雑・障害は同じキーで少し待って再試行（1日の上限到達は除く）
+ if(TRANSIENT.includes(upstream.status)&&attempt<2&&!/per-day|daily/i.test(detail)){
+ emit({phase:'retrying',attempt:attempt+2,status:upstream.status})
+ await sleep(retryDelay(upstream,attempt))
+ continue
  }
- if(!job)return res.status(upstream.status).end()
- result.error=explain(upstream.status)
- if([401,402,403,429,500,502,503,504].includes(upstream.status))continue
- break
+ if(!job&&!begun)return res.status(upstream.status).json({error:result.error})
+ if([401,402,403,429,500,502,503,504].includes(upstream.status))continue keys
+ break keys
  }
  delete result.error
- if(!job)begin()
+ if(!job&&!begun)begin()
+ let last=Date.now()
+ const watch=setInterval(()=>{if(Date.now()-last>150000)stall.abort()},5000)
+ try{
  if(upstream.headers.get('content-type')?.includes('application/json')){
  accept('data: '+await upstream.text());finished=true
  }else{
  const decoder=new TextDecoder()
  let tail=''
  for await(const chunk of upstream.body){
+ last=Date.now()
  signal.throwIfAborted()
  if(!job&&res.destroyed)return
  const lines=(tail+decoder.decode(chunk,{stream:true})).split('\n')
@@ -213,14 +340,22 @@ module.exports=async(req,res)=>{
  }
  if(!finished)accept(tail+decoder.decode())
  }
- if(result.error)break
+ }catch(e){
+ if(signal.aborted)throw e
+ if(!sent&&attempt<2){emit({phase:'retrying',attempt:attempt+2});await sleep(retryDelay(null,attempt));continue}
+ result.error=stall.signal.aborted?'提供元からの受信が150秒止まったため中止しました（途中までの回答を保存しました）':'回答の受信が途中で終了しました'
+ }finally{clearInterval(watch)}
+ flush()
+ if(result.error)break keys
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
  else if(finishCode==='length')result.error='出力上限に達しました'
- else if(!result.content||['error','content_filter'].includes(finishCode))result.error='回答を取得できませんでした'
- break
+ else if(!result.content||['error','content_filter'].includes(finishCode))result.error=reasoningText&&!result.content?'思考の途中で終了し、回答本文を受け取れませんでした。最大出力トークンを増やすか思考を弱めてください':'回答を取得できませんでした'
+ break keys
+ }
  }
  }catch{result.error=stop.signal.aborted?'生成を停止しました':signal.aborted?'生成時間の上限に達しました':'APIとの通信が途切れました'}
  finally{clearInterval(timer)}
+ if(reasoningText){result.reasoning=reasoningText;result.thinkMs=thinkMs||(thinkStart?Date.now()-thinkStart:0)}
  if(result.error)emit({error:result.error})
  emit('[DONE]')
  if(live&&!res.destroyed&&!res.writableEnded)res.end()

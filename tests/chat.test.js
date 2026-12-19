@@ -1,0 +1,184 @@
+// api/chat.js の自動テスト（外部APIは呼ばず、fetch を差し替えて検証する）
+// 実行: npm test
+process.env.CONET_RETRY_SCALE='0'
+const test=require('node:test'),assert=require('node:assert/strict')
+const handler=require('../api/chat.js')
+
+const sse=events=>events.map(e=>'data: '+(typeof e==='string'?e:JSON.stringify(e))+'\n\n').join('')
+const stream=(events,status=200)=>new Response(sse(events),{status,headers:{'content-type':'text/event-stream'}})
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+const orModels={data:[
+ {id:'meta/llama-free:free',name:'Llama free',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning']},
+ {id:'paid/model',pricing:{prompt:'0.001',completion:'0.002'},architecture:{input_modalities:['text'],output_modalities:['text']}}]}
+
+let calls=[]
+function mock(fn){calls=[];global.fetch=async(url,init={})=>{calls.push({url,init});return fn(url,init,calls.length)}}
+function call(body,auth='Bearer good'){
+ return new Promise(done=>{
+ let out='',code=200
+ const res={headersSent:false,destroyed:false,writableEnded:false,headers:{},
+ setHeader(k,v){res.headers[k.toLowerCase()]=v},
+ status(c){code=c;return res},
+ end(x){if(x)out+=x;res.writableEnded=true;done({code,out,res})},
+ json(j){out=JSON.stringify(j);res.writableEnded=true;done({code,out,res})},
+ write(x){out+=x;res.headersSent=true},once(){}}
+ handler({method:'POST',headers:{'content-type':'application/json',...(auth?{authorization:auth}:{})},body},res)
+ })
+}
+const events=out=>out.split('\n\n').filter(l=>l.startsWith('data: ')).map(l=>l.slice(6)).map(l=>l==='[DONE]'?l:JSON.parse(l))
+const text=out=>events(out).map(e=>e.choices?.[0]?.delta?.content||'').join('')
+const reasoning=out=>events(out).map(e=>e.reasoning||'').join('')
+let n=0
+const freshKey=()=>'Bearer key'+(++n) // キャッシュを分けるため毎回別のキーにする
+
+test('OpenRouter: 一覧が一時的に失敗しても再試行して送信できる',async()=>{
+ let listCalls=0
+ mock(url=>{
+ if(url.includes('/models')){listCalls++;return listCalls<3?json({},503):json(orModels)}
+ return stream([{choices:[{delta:{content:'こんにちは'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(r.code,200)
+ assert.equal(listCalls,3)
+ assert.equal(text(r.out),'こんにちは')
+})
+
+test('OpenRouter: 2回目はモデル一覧をキャッシュから使う',async()=>{
+ const key=freshKey()
+ mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{content:'A'},finish_reason:'stop'}]},'[DONE]']))
+ await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},key)
+ mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{content:'B'},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},key)
+ assert.equal(calls.filter(c=>c.url.includes('/models')).length,0)
+ assert.equal(text(r.out),'B')
+})
+
+test('OpenRouter: 一覧が全く取れなくても :free のモデルなら送信を続ける',async()=>{
+ mock(url=>url.includes('/models')?json({},503):stream([{choices:[{delta:{content:'OK'},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'x/y:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(text(r.out),'OK')
+ const sent=JSON.parse(calls.find(c=>c.url.endsWith('/chat/completions')).init.body)
+ assert.equal(sent.reasoning,undefined)
+})
+
+test('OpenRouter: 有料モデルは一覧失敗時に送信しない',async()=>{
+ mock(()=>json({},503))
+ const r=await call({provider:'orKey',model:'paid/model',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(r.code,503)
+ assert.match(JSON.parse(r.out).error,/モデル一覧/)
+})
+
+test('OpenRouter: アプリ識別ヘッダーを付ける',async()=>{
+ mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{content:'A'},finish_reason:'stop'}]},'[DONE]']))
+ await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ const h=calls.find(c=>c.url.endsWith('/chat/completions')).init.headers
+ assert.equal(h['X-Title'],'Conet')
+ assert.ok(h['HTTP-Referer'])
+})
+
+test('混雑(429)は待って再試行し、成功すれば普通に返す',async()=>{
+ let chats=0
+ mock(url=>{
+ if(url.includes('/models'))return json(orModels)
+ chats++
+ return chats===1?json({error:{message:'Rate limited'}},429):stream([{choices:[{delta:{content:'再試行OK'},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(chats,2)
+ assert.equal(text(r.out),'再試行OK')
+})
+
+test('1日の上限(429 per-day)は再試行せず、理由を返す',async()=>{
+ let chats=0
+ mock(url=>{
+ if(url.includes('/models'))return json(orModels)
+ chats++
+ return json({error:{message:'Rate limit exceeded: free-models-per-day'}},429)
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(chats,1)
+ assert.equal(r.code,429)
+ assert.match(JSON.parse(r.out).error,/1日の上限/)
+})
+
+test('OpenRouter 404 (データ方針) はプライバシー設定の案内を出す',async()=>{
+ mock(url=>url.includes('/models')?json(orModels):json({error:{message:'No endpoints found matching your data policy'}},404))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(r.code,404)
+ assert.match(JSON.parse(r.out).error,/Privacy/)
+})
+
+test('思考テキスト(reasoning)を画面向けに転送し、本文と分ける',async()=>{
+ mock(url=>url.includes('/models')?json(orModels):stream([
+ {choices:[{delta:{reasoning:'まず考える。'}}]},
+ {choices:[{delta:{reasoning:'次に確認。',reasoning_details:[{text:'次に確認。'}]}}]},
+ {choices:[{delta:{content:'答えです'}}]},
+ {choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',think:true,messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(reasoning(r.out),'まず考える。次に確認。')
+ assert.equal(text(r.out),'答えです')
+ assert.ok(events(r.out).some(e=>e.phase==='thinking'))
+ assert.ok(events(r.out).some(e=>typeof e.thinkMs==='number'))
+ const sent=JSON.parse(calls.find(c=>c.url.endsWith('/chat/completions')).init.body)
+ assert.deepEqual(sent.reasoning,{enabled:true})
+})
+
+test('<think>タグ形式の思考も分離する（チャンク境界をまたいでも）',async()=>{
+ mock(url=>url.endsWith('/models')?json({data:[{id:'qwen/qwen3-235b-a22b'}]}):stream([
+ {choices:[{delta:{content:'<thi'}}]},{choices:[{delta:{content:'nk>考え中'}}]},{choices:[{delta:{content:'です</th'}}]},
+ {choices:[{delta:{content:'ink>\n\n本文'}}]},{choices:[{delta:{content:'です'},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'nvKey',model:'qwen/qwen3-235b-a22b',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(reasoning(r.out),'考え中です')
+ assert.equal(text(r.out),'本文です')
+})
+
+test('思考だけで出力上限に達した場合は分かりやすく伝える',async()=>{
+ mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{reasoning:'長い思考'}}]},{choices:[{delta:{},finish_reason:'length'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',think:true,messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.ok(events(r.out).some(e=>e.error==='出力上限に達しました'))
+})
+
+test('NVIDIA: 不正なキーは接続確認で401',async()=>{
+ mock((url,init)=>url.endsWith('/models')?json({data:[{id:'meta/llama-3.3-70b-instruct'}]}):init.headers.Authorization==='Bearer good'?json({choices:[{message:{content:'OK'}}]}):new Response('',{status:401}))
+ const bad=await call({provider:'nvKey',check:true,model:'x'},'Bearer bad')
+ assert.equal(bad.code,401)
+ const good=await call({provider:'nvKey',check:true,model:'x'},'Bearer good')
+ assert.equal(JSON.parse(good.out).inference,true)
+})
+
+test('NVIDIA: 埋め込み等の会話向けでないモデルは一覧から除く',async()=>{
+ mock(()=>json({data:[{id:'meta/llama-3.3-70b-instruct'},{id:'nvidia/nv-embedqa-e5-v5'},{id:'meta/llama-guard-4-12b'}]}))
+ const r=await call({provider:'nvKey',catalog:true},freshKey())
+ assert.deepEqual(JSON.parse(r.out).models.map(m=>m.id),['meta/llama-3.3-70b-instruct'])
+})
+
+test('通信エラーは何も送っていなければ再試行する',async()=>{
+ let chats=0
+ mock(url=>{
+ if(url.includes('/models'))return json(orModels)
+ chats++
+ if(chats===1)throw TypeError('fetch failed')
+ return stream([{choices:[{delta:{content:'復帰'},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(text(r.out),'復帰')
+})
+
+test('キーが無いと401',async()=>{
+ mock(()=>json(orModels))
+ assert.equal((await call({provider:'dsKey',model:'deepseek-flash',messages:[{role:'user',content:'hi'}]},null)).code,401)
+})
+
+test('受信開始後の再試行で失敗しても、ストリーム内のエラーとして返す',async()=>{
+ let chats=0
+ mock(url=>{
+ if(url.includes('/models'))return json(orModels)
+ chats++
+ if(chats===1)return new Response(new ReadableStream({start(c){c.error(TypeError('reset'))}}),{headers:{'content-type':'text/event-stream'}})
+ return json({error:{message:'down'}},400)
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(r.code,200)
+ assert.ok(events(r.out).some(e=>typeof e.error==='string'&&e.error.includes('(400)')))
+ assert.ok(r.out.includes('[DONE]'))
+})

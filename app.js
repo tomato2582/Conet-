@@ -242,9 +242,17 @@ function addKey(ds,key=''){
  const k=input.value.trim()
  if(!k)return input.focus()
  status.textContent='確認中…';test.disabled=true;input.disabled=true
- try{let r=await post(k,{check:true,provider:ds,model:providers[ds][1]})
- status.textContent=r.ok&&(await r.json()).ok?(ds==='nvKey'?'✓ 一覧取得成功（推論権限は未確認）':'✓ 認証成功'):r.status===402?'残高不足':'確認失敗 ・ '+r.status}
- catch{status.textContent='通信に失敗しました'}finally{test.disabled=input.disabled=false}
+ try{
+ const r=await post(k,{check:true,provider:ds,model:providers[ds][1]})
+ const info=r.ok?await r.json().catch(()=>({})):{}
+ status.textContent=r.ok&&info.ok
+ ?(ds==='nvKey'
+ ?(info.inference?'✓ 認証・応答とも確認OK（会話モデル '+info.count+'件）'
+ :info.count===0?'△ 認証OK ・ 利用できる会話モデルがありません'
+ :'△ 認証OK ・ テスト応答を得られませんでした'+(info.status?'（'+info.status+'）':''))
+ :'✓ 認証成功')
+ :r.status===402?'残高不足':r.status===401?'確認失敗 ・ APIキーが無効です':r.status===403?'確認失敗 ・ 利用権限がありません':r.status===429?'確認失敗 ・ 混雑または利用上限です。少し待って再確認してください':'確認失敗 ・ '+r.status
+ }catch{status.textContent='通信に失敗しました'}finally{test.disabled=input.disabled=false}
  }
  ;providers[ds][0].append(box)
 }
@@ -915,26 +923,68 @@ function stopGeneration(){
 }
 const lastUpdate=new WeakMap()
 const liveNodes=new WeakMap()
+function duration(sec){return sec>=60?Math.floor(sec/60)+'分'+String(sec%60).padStart(2,'0')+'秒':sec+'秒'}
+const REASON_KEEP=20000
+function trimThought(m){
+ if(m.reasoning&&m.reasoning.length>REASON_KEEP)m.reasoning=m.reasoning.slice(0,REASON_KEEP)+'\n…（長いため以降は保存していません）'
+}
+function stageOf(m){const p=m.phase||'';return /回答/.test(p)?3:/思考/.test(p)?2:/検索/.test(p)?1:0}
 function progressLabel(m){
- const seconds=Math.max(0,Math.floor((Date.now()-m.started)/1000))
- const elapsed=seconds>=60?Math.floor(seconds/60)+'分'+seconds%60+'秒':seconds+'秒'
- return [m.phase||'完了を確認中',elapsed,m.content?m.content.length.toLocaleString('ja-JP')+'文字':''].filter(Boolean).join('  ·  ')
+ const now=Date.now(),seconds=Math.max(0,Math.floor((now-m.started)/1000))
+ const parts=[m.phase||'完了を確認中',duration(seconds)]
+ if(m.reasoning)parts.push('思考 '+m.reasoning.length.toLocaleString('ja-JP')+'文字')
+ if(m.content)parts.push('回答 '+m.content.length.toLocaleString('ja-JP')+'文字')
+ const quiet=Math.floor((now-(lastUpdate.get(m)||m.started))/1000)
+ if(quiet>=20&&!/バックグラウンド|確認中/.test(m.phase||''))parts.push('最終受信 '+duration(quiet)+'前')
+ return parts.join('  ·  ')
+}
+function paintStages(view,m){
+ const stage=stageOf(m)
+ if(/検索/.test(m.phase||''))m.usesSearch=true
+ const key=stage+'|'+!!m.usesSearch+'|'+!!m.reasoning
+ if(view.stageKey===key)return
+ view.stageKey=key
+ const steps=[[0,'接続'],m.usesSearch&&[1,'検索'],(m.reasoning||stage===2)&&[2,'思考'],[3,'回答']].filter(Boolean)
+ view.stages.replaceChildren(...steps.map(([n,label])=>{
+ const span=document.createElement('span');span.textContent=label
+ span.className=n<stage?'done':n===stage?'now':''
+ return span
+ }))
 }
 function paintLive(m){
  const view=liveNodes.get(m)
  if(!view?.el.isConnected)return
  const follow=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<95
+ if(m.reasoning){
+ view.thought.hidden=false
+ if(view.rlen!==m.reasoning.length){
+ const nearEnd=view.text.scrollHeight-view.text.scrollTop-view.text.clientHeight<40
+ view.text.append(m.reasoning.slice(view.rlen));view.rlen=m.reasoning.length
+ if(nearEnd)view.text.scrollTop=view.text.scrollHeight
+ }
+ const sec=m.thinkMs?Math.round(m.thinkMs/1000):Math.max(0,Math.floor((Date.now()-m.started)/1000))
+ view.summary.textContent=(m.content?'思考 '+duration(sec):'思考中… '+duration(sec))+' ・ '+m.reasoning.length.toLocaleString('ja-JP')+'文字'
+ // 回答が始まったら思考欄は自動で畳む（自分で開閉した場合はそのまま）
+ if(m.content&&!view.touched&&view.thought.open)view.thought.open=false
+ }
  if(view.len!==m.content.length){
  view.body.appendData(m.content.slice(view.len));view.len=m.content.length
  }
+ paintStages(view,m)
  view.status.textContent=progressLabel(m)
  if(follow)wrap.scrollTop=wrap.scrollHeight
 }
 function mountLive(el,m){
- const status=document.createElement('div'),body=document.createTextNode('')
- status.className='progressLine'
- el.replaceChildren(body,status)
- liveNodes.set(m,{el,status,body,len:0})
+ const line=document.createElement('div'),stages=document.createElement('span'),status=document.createElement('span'),body=document.createTextNode('')
+ const thought=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('div')
+ thought.className='thought live';thought.open=true;thought.hidden=true;text.className='thoughtText'
+ thought.append(summary,text)
+ line.className='progressLine';stages.className='stages';status.className='progressText'
+ line.append(stages,status)
+ el.replaceChildren(thought,body,line)
+ const view={el,status,stages,body,thought,summary,text,len:0,rlen:0,touched:false}
+ summary.addEventListener('click',()=>{view.touched=true})
+ liveNodes.set(m,view)
  paintLive(m)
 }
 let foreground
@@ -956,9 +1006,12 @@ async function consume(response,m){
  if(e.error)error=typeof e.error==='string'?e.error:'モデルが応答できませんでした'
  if(e.usage)m.usage=e.usage
  const d=e.choices?.[0]?.delta
+ if(typeof e.reasoning==='string'&&e.reasoning){m.reasoning=(m.reasoning||'')+e.reasoning;if(!m.content)m.phase='思考中'}
+ if(typeof e.thinkMs==='number')m.thinkMs=e.thinkMs
  if(e.phase==='thinking'||d?.reasoning_content||d?.reasoning)m.phase='思考中'
  if(e.phase==='searching')m.phase='Web検索中'
  if(e.phase==='waiting')m.phase='応答待ち'
+ if(e.phase==='retrying')m.phase='混雑のため再接続中（'+(e.attempt||2)+'回目）'
  if(d?.content){m.content+=d.content;m.phase='回答中'}
  }
  while(!done){
@@ -978,10 +1031,13 @@ function complete(chat,m,result){
  m.content=result.content||m.content||''
  m.problem=result.error
  m.usage=result.usage
+ if(result.reasoning)m.reasoning=result.reasoning
+ if(result.thinkMs)m.thinkMs=result.thinkMs
  }
+ trimThought(m)
  if(!m.content){m.content=m.problem||'回答を取得できませんでした';m.failed=true;delete m.problem}
  if(!m.stopped&&!m.failed&&(m.service?m.service==='dsKey':m.model.startsWith('deepseek-')))m.cost=cost(m.usage,m.model,new Date(m.started))
- delete m.job;delete m.phase;delete m.usage
+ delete m.job;delete m.phase;delete m.usage;delete m.usesSearch
  if(m.failed&&chat[0]?.editBackup?.index===chat.length-2&&chat.at(-1)===m){
  const reason=m.content
  if(undoEdit(chat,true)){
@@ -1030,6 +1086,12 @@ function render(el,m){
  const img=new Image();img.className='photo';img.alt='添付画像';el.append(img)
  photos(m.photoId).then(url=>{if(url)img.src=url}).catch(()=>{})
  img.onclick=()=>{full.src=img.src;viewer.showModal()}
+ }
+ if(m.role==='assistant'&&m.reasoning){
+ const d=document.createElement('details'),sum=document.createElement('summary'),text=document.createElement('div')
+ d.className='thought';text.className='thoughtText';text.textContent=m.reasoning
+ sum.textContent='思考の過程を見る'+(m.thinkMs?' ・ '+duration(Math.round(m.thinkMs/1000)):'')+' ・ '+m.reasoning.length.toLocaleString('ja-JP')+'文字'
+ d.append(sum,text);el.append(d)
  }
  let last=0
  for(let match of m.content.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)){
@@ -1093,9 +1155,19 @@ function render(el,m){
  if(m.planCost){const info=document.createElement('small');info.textContent='検索語作成 ・ '+m.planCost;el.append(info)}
  if(m.searchProvider==='DeepSeek'){const fee=document.createElement('small');fee.textContent='Web検索 $0.00075 USD（生成料金とは別）';el.append(fee)}
  if(m.cost){let info=document.createElement('small');info.textContent=m.cost;el.append(info)}
- if(m.role==='assistant'&&m.content&&!m.failed){
+ if(m.role==='assistant'){
+ const i=current.indexOf(m),u=current[i-1]
+ const latest=i>0&&i===current.length-1&&u?.role==='user'
+ if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
- actions.append(copyMessage(m));el.append(actions)
+ if(m.content&&!m.failed)actions.append(copyMessage(m))
+ if(latest){
+ const again=action(m.failed?'もう一度送る':'別の回答を作る',()=>regenerate(u))
+ again.className='regen';again.title='同じ依頼でもう一度生成します。履歴の「…」から直前の回答に戻せます'
+ actions.append(again)
+ }
+ el.append(actions)
+ }
  }
 }
 function cost(u,modelName,date){
@@ -1498,9 +1570,44 @@ q.addEventListener('focus',resumeView)
 q.addEventListener('blur',resumeView)
 new ResizeObserver(scheduleLayout).observe(document.querySelector('main'))
 send.onclick=()=>generating()?stopGeneration():submitChat(false)
+// Ctrl+Enter（Macは⌘+Enter）で送信
+q.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(!generating())submitChat(false)}})
+// 上にスクロールして読んでいる時だけ「最新へ」ボタンを出す
+const toBottom=document.createElement('button')
+toBottom.id='toBottom';toBottom.type='button';toBottom.hidden=true;toBottom.textContent='↓ 最新へ';toBottom.ariaLabel='最新のメッセージへ移動'
+toBottom.onclick=()=>wrap.scrollTo({top:wrap.scrollHeight,behavior:'smooth'})
+wrap.append(toBottom)
+const updateBottom=()=>{toBottom.hidden=!feed.childElementCount||wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<240}
+wrap.addEventListener('scroll',updateBottom,{passive:true})
+new ResizeObserver(updateBottom).observe(feed)
 roll.onclick=()=>submitChat(true)
 function modelError(code){
  return ({400:'入力形式・画像対応・モデル設定を確認してください',401:'APIキーを確認してください',402:'残高またはアカウントの利用条件を確認してください',403:'利用権限やプライバシー設定を確認してください',404:'利用可能な接続先がありません。配信状況やプライバシー設定を確認してください',413:'入力の上限を超えました。長い入力に対応したモデルを選んでください',422:'無料の会話モデルとして確認できません。モデル一覧を更新してください',429:'利用上限または混雑です。時間をおいて再試行してください',503:'モデルが一時的に利用できません'})[code]||'モデルへの接続に失敗しました'
+}
+// サーバーが返す詳しい理由（{error}）があれば優先して表示する
+async function errorText(r,modelName){
+ let detail=''
+ try{const j=await r.clone().json();if(typeof j?.error==='string')detail=j.error}catch{}
+ if(detail.startsWith(modelName))return detail
+ return modelName+' ('+r.status+') '+(detail||modelError(r.status))
+}
+// 最新の依頼をもう一度生成する（編集と同じ仕組みなので、履歴の「…」から元に戻せる）
+async function regenerate(u){
+ if(generating()||reading){notice.textContent='生成中は使えません。停止してからやり直してください';return}
+ const chat=current,idx=chat.indexOf(u)
+ if(idx<0||idx!==chat.length-2){notice.textContent='最新の回答だけやり直せます';return}
+ if(editAt<0)beforeEdit={text:q.value,controls:promptSpec(),photo}
+ clearPhoto()
+ restoreQuantities(u.spec);editAt=idx;editing.hidden=false
+ q.value=u.content;fitInput()
+ if(u.photoId&&vision()){
+ reading=true
+ try{const image=await photos(u.photoId);if(image&&current===chat)showPhoto(image)}
+ catch{notice.textContent='添付画像を読み込めませんでした。'}
+ finally{reading=false}
+ }
+ if(current!==chat||editAt!==idx)return
+ submitChat(!!u.spec?.plan)
 }
 async function submitChat(random){
  if(random&&!enabledWords().length){settings(7);warn.textContent='完全ランダムには有効なタグか説明を1件以上登録してください。';return}
@@ -1532,6 +1639,7 @@ async function submitChat(random){
  user.settingsSummary=counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
  if(idx>=0)user.edited=true
  const messages=messagesFor([...history,user],custom)
+ feed.querySelectorAll('.regen').forEach(b=>b.remove())
  bubble(user);let out=bubble({role:'assistant',content:''})
  reply.started=Date.now();reply.phase='接続中';foreground=reply;mountLive(out,reply)
  let detached=false
@@ -1578,7 +1686,7 @@ async function submitChat(random){
  if(asyncMode||r.ok||![401,402,403,429,500,502,503,504].includes(r.status))break
 
  }
- if(!r.ok)throw Error(modelName+' ('+r.status+') '+modelError(r.status))
+ if(!r.ok)throw Error(await errorText(r,modelName))
  if(asyncMode){
  Object.assign(reply,{job:payload.job,model:modelName,service})
  saveTurn(user,reply,idx)
@@ -1595,7 +1703,8 @@ async function submitChat(random){
  finally{
  busy=null;foreground=null
  if(detached){refresh();return}
- delete reply.phase;delete reply.usage
+ delete reply.phase;delete reply.usage;delete reply.usesSearch
+ trimThought(reply)
  if(reply.content){
  if(paid&&!reply.job&&usage)reply.cost=cost(usage,modelName,start)
  saveTurn(user,reply,idx)
@@ -1653,7 +1762,7 @@ async function makeSearchPlan(payload,pool,user,attachment,signal,reply){
  if(!r.ok){
  if([401,402,403,429,500,502,503,504].includes(r.status)&&key!==pool.at(-1))continue
  if(r.status===413)throw Error('検索語作成の入力上限を超えました。内容を省略せず中止しました。')
- throw Error('検索語作成 ・ '+payload.model+' ('+r.status+') '+modelError(r.status))
+ throw Error('検索語作成 ・ '+await errorText(r,payload.model))
  }
  const buffer={content:''}
  await consume(r,buffer)

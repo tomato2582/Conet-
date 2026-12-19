@@ -62,7 +62,7 @@ pre button:hover{background:#ffffff20}
 <h4>OpenRouter</h4><div id=orList></div><div class=row><button onclick="addKey('orKey')">＋ キー追加</button><a href=https://openrouter.ai/settings/keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>NVIDIA</h4><div id=nvList></div><div class=row><button onclick="addKey('nvKey')">＋ キー追加</button><a href=https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>OrcaRouter</h4><div id=ocList></div><div class=row><button onclick="addKey('ocKey')">＋ キー追加</button><a href=https://www.orcarouter.ai/ja/models/orcarouter/free target=_blank rel=noreferrer>公式サイト ↗</a></div>
-<p>NVIDIAは一覧取得のみ、OrcaRouterは無料ルーターで短い応答を確認します。各自のキーを登録してください。履歴と設定はこのブラウザ内で共通です。</p>
+<p>NVIDIAとOrcaRouterは、認証に加えて短いテスト応答まで確認します。NVIDIAは無料枠（回数制限あり）で使える会話モデルだけを一覧に出します。OpenRouterの無料モデルが「404」になる場合は、OpenRouterの Settings → Privacy で無料モデル向けのデータ方針を許可してください。各自のキーを登録してください。履歴と設定はこのブラウザ内で共通です。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>Tavily ・ 外部Web検索</h4><div class=row><input type=password id=tavKey autocomplete=off placeholder="Tavily APIキー"><button id=testSearch>接続確認</button></div><small id=tavStatus role=status></small><a href="https://app.tavily.com/" target=_blank rel=noreferrer>キー取得 ↗</a>
 <p>回答と検索語の作成時に、会話・カスタム指示・話し方・ボタン・ワードバンク・参考プロンプトをVercel経由で選択中のAIに送ります。オフの項目も全文を送信します。履歴と指示はこのブラウザに保存します。</p></div>
@@ -522,4 +522,37 @@ nav .chatLink[aria-pressed]:before{position:absolute;left:8px;top:50%;transform:
 .messageActions{flex-wrap:wrap}
 .messageActions svg{width:15px;height:15px}
 </style>
-<script src="/app.js?v=34"></script><script src="/computer.js"></script></html>
+<style id=v36>
+/* v35: ボタン類は横スクロールせず折り返す */
+main #tabs{flex-wrap:wrap;overflow:visible;row-gap:5px}
+main #tabs button{flex:1 1 auto}
+main #tabs:after{content:'';flex:100 1 0}
+#toolShelf>div{flex-wrap:wrap;overflow:visible}
+#toolShelf #ruleBar{flex-wrap:wrap;gap:6px}
+#ruleBar button{white-space:normal;max-width:100%;text-align:left;line-height:1.35}
+#randomBar{flex-wrap:wrap}
+#composerControls{scrollbar-width:thin}
+:focus-visible{outline:2px solid #299580;outline-offset:2px}
+#ruleBar button:active,#tabs button:active,#roll:active{transform:translateY(1px)}
+#ruleBar button[aria-pressed=true]{font-weight:600}
+#notice:empty{display:none}
+#loadInfo{line-height:1.6}
+/* v36: 生成中の進み具合 */
+.progressLine{flex-wrap:wrap;row-gap:4px}
+.progressLine .stages{display:inline-flex;gap:3px;flex-wrap:wrap}
+.progressLine .stages span{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:#eef3f1;color:#8a9a96}
+.progressLine .stages span.done{background:#d8efe7;color:#1d6f5f}
+.progressLine .stages span.now{background:#147968;color:#fff}
+.progressLine .progressText{flex:1 1 220px}
+/* v36: 思考の過程（生成中は流れて見え、回答が始まると自動で畳む） */
+.thought{margin:6px 0 12px;border:1px solid #dbe7e2;border-radius:14px;background:#f6faf8;font-size:13.5px;line-height:1.7;color:#4c625d;white-space:normal}
+.thought summary{cursor:pointer;padding:8px 13px;font-weight:600;color:#2f6f62;list-style-position:inside}
+.thought.live:not([open]) summary,.thought:not(.live) summary{color:#5b746e}
+.thoughtText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(260px,38dvh);overflow:auto;padding:0 14px 12px;font-weight:400;overscroll-behavior:contain}
+/* v36: 最新へ移動ボタン */
+#toBottom{position:sticky;bottom:10px;align-self:center;z-index:2;flex:none;margin:0 auto;padding:7px 15px;border-radius:999px;background:#fff;border:1px solid #cfe0d9;color:#176858;font-size:13px;font-weight:600;box-shadow:0 4px 16px #1d3e3624}
+#toBottom[hidden]{display:none}
+.messageActions .regen{color:#176858}
+@media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
+</style>
+<script src="/app.js?v=36"></script><script src="/computer.js?v=36"></script></html>
