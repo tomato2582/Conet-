@@ -26,6 +26,8 @@ module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
  if(req.method!=='POST'||!req.headers['content-type']?.startsWith('application/json'))return res.status(405).end()
  const {model,messages,check,think,search,limit}=req.body||{}
+ // 続きの生成：直前の回答の末尾（resume）と、その時点でコードブロックが開いているか（resumeFence）
+ const resume=typeof req.body?.resume==='string'&&req.body.resume?req.body.resume.slice(-12000):''
  const routes=new Map([
  ['orKey',['openrouter','https://openrouter.ai/api/v1']],
  ['ocKey',['orca','https://api.orcarouter.ai/v1']],
@@ -114,7 +116,7 @@ module.exports=async(req,res)=>{
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
  const rate='無料'
  const image=Array.isArray(input)?input.includes('image'):service==='nvidia'&&nvidiaVision.test(id)?true:['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
- return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):null}
+ return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens)||undefined}
  }).filter(Boolean)
  if(req.body.catalog)return res.json({models})
  verified=models.find(m=>m.id===model)
@@ -153,13 +155,17 @@ module.exports=async(req,res)=>{
  return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos})
  }
  const body={model,messages,stream:true}
- const AUTO_ROUNDS=4,AUTO_WINDOW=170000,CONTINUE_TAIL=6000
+ const AUTO_ROUNDS=4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
  const CONTINUE_PROMPT='あなたの直前の回答は出力上限で途切れました。途切れた位置の直後の文字から、続きだけをそのまま出力してください。前置き・挨拶・説明・すでに書いた部分の繰り返しは書かないでください。コードブロックの途中で途切れた場合は ``` を新しく書かず、コードの続きをそのまま書いてください。'
  if([1024,2048,4096,8192,16384,32768].includes(limit))body.max_tokens=limit
  if(free){
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
  if(verified.reason===true&&model!=='openrouter/free')body.reasoning={enabled:!!think}
  }
+ if(free)body.stream_options={include_usage:true}
+ // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
+ const cap=verified?.out>0?verified.out:0
+ if(cap&&body.max_tokens>cap)body.max_tokens=cap
  if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:!!think}
  if(service==='deepseek'){
  body.thinking={type:think?'enabled':'disabled'}
@@ -167,6 +173,14 @@ module.exports=async(req,res)=>{
  body.stream_options={include_usage:true}
  if(search&&!req.body.searchReady)return res.status(409).end()
  }
+ function continuing(prior){
+ const tail=prior.length>CONTINUE_TAIL?'（前半は省略）…'+prior.slice(-CONTINUE_TAIL):prior
+ body.messages=[...messages,{role:'assistant',content:tail},{role:'user',content:CONTINUE_PROMPT}]
+ if(body.reasoning)body.reasoning={enabled:false}
+ if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
+ if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
+ }
+ if(resume)continuing(resume)
  const job=req.body.job
  let saveResult,wait,stopPath,readMarker
  const cancelId=job||req.body.cancelId
@@ -222,7 +236,7 @@ module.exports=async(req,res)=>{
  const timer=stopPath?setInterval(checkStop,3000):null
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
- let finished=false,reasoning=false,finishCode,reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ let finished=false,reasoning=false,finishCode,nativeCode='',reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
  // 思考（推論）テキストを受け取ったらそのまま画面へ流す
  function think(text){
@@ -234,11 +248,12 @@ module.exports=async(req,res)=>{
  emit({reasoning:text})
  }
  // 自動継続の直後は、前回の末尾と重なる書き出しや、開いたままのコードブロックを開き直す ``` を取り除く
- let guard=null
+ let guard=resume?'':null
+ const fenceBase=req.body.resumeFence===true?1:0
  function trimJoin(text){
  let t=text
- if(((result.content.match(/```/g)||[]).length%2===1))t=t.replace(/^\s*```[^\n`]*\n/,'')
- const end=result.content.slice(-600)
+ if((fenceBase+(result.content.match(/```/g)||[]).length)%2===1)t=t.replace(/^\s*```[^\n`]*\n/,'')
+ const end=(resume+result.content).slice(-600)
  for(let k=Math.min(t.length,end.length);k>=12;k--)if(end.endsWith(t.slice(0,k))){t=t.slice(k);break}
  return t
  }
@@ -289,7 +304,8 @@ module.exports=async(req,res)=>{
  if(event.error){result.error=explain(Number(event.error.code)||502,upstreamMessage(event));finished=true;return}
  const choice=event.choices?.[0],d=choice?.delta||choice?.message||{}
  if(choice?.finish_reason)finishCode=choice.finish_reason
- if(event.usage){result.usage=event.usage;emit({usage:event.usage})}
+ if(choice?.native_finish_reason)nativeCode=String(choice.native_finish_reason)
+ if(event.usage){result.usage=event.usage;roundTokens=event.usage.completion_tokens;emit({usage:event.usage})}
  const thought=typeof d.reasoning_content==='string'&&d.reasoning_content?d.reasoning_content:typeof d.reasoning==='string'&&d.reasoning?d.reasoning:Array.isArray(d.reasoning_details)?d.reasoning_details.map(x=>typeof x?.text==='string'?x.text:typeof x?.summary==='string'?x.summary:'').join(''):typeof d.thinking==='string'?d.thinking:''
  if(thought)think(thought)
  else if(d.reasoning_details?.length||d.thinking){if(!thinkStart)thinkStart=Date.now();if(!reasoning)emit({phase:'thinking'});reasoning=true}
@@ -297,6 +313,9 @@ module.exports=async(req,res)=>{
  if(typeof d.content==='string'&&d.content)content(d.content)
  }
  const began=Date.now()
+ let roundTokens=null
+ const roundUsage=()=>Number(roundTokens)||0
+ const LENGTH_CODES=/^(length|max_tokens|max_output_tokens|max_completion_tokens)$/i
  try{
  for(let round=0;;round++){
  let cut=false
@@ -366,7 +385,8 @@ module.exports=async(req,res)=>{
  flush()
  if(result.error)break keys
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
- else if(finishCode==='length')cut=true
+ // 上限で切れた合図は提供元ごとに違う。finish_reason が stop でも、出力トークン数が上限に届いていれば切れたとみなす
+ else if(LENGTH_CODES.test(finishCode||'')||LENGTH_CODES.test(nativeCode)||(body.max_tokens||cap)&&roundUsage()>=(body.max_tokens||cap)*0.97)cut=true
  else if(!result.content||['error','content_filter'].includes(finishCode))result.error=reasoningText&&!result.content?'思考の途中で終了し、回答本文を受け取れませんでした。最大出力トークンを増やすか思考を弱めてください':'回答を取得できませんでした'
  break keys
  }
@@ -377,12 +397,8 @@ module.exports=async(req,res)=>{
  result.error=round?'出力上限に達しました（自動で'+round+'回続きを生成しましたが、まだ途中です）。「続きを書く」でさらに続けられます':'出力上限に達しました。「続きを書く」で続きを生成できます（制作設定の「出力」でこのモデルの最大出力トークンを増やすと途切れにくくなります）'
  break
  }
- const tail=result.content.length>CONTINUE_TAIL?'（前半は省略）…'+result.content.slice(-CONTINUE_TAIL):result.content
- body.messages=[...messages,{role:'assistant',content:tail},{role:'user',content:CONTINUE_PROMPT}]
- if(body.reasoning)body.reasoning={enabled:false}
- if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
- if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
- finished=false;finishCode=undefined;sent=false;tagMode=null;pending='';guard=''
+ continuing(resume+result.content)
+ finished=false;finishCode=undefined;nativeCode='';roundTokens=null;sent=false;tagMode=null;pending='';guard=''
  emit({phase:'continuing',round:round+1})
  }
  }catch{result.error=stop.signal.aborted?'生成を停止しました':signal.aborted?'生成時間の上限に達しました':'APIとの通信が途切れました'}

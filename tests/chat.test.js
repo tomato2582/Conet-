@@ -207,3 +207,40 @@ test('自動継続は回数に上限があり、超えたら「続きを書く�
  assert.equal(n,5)
  assert.ok(events(r.out).some(e=>e.error?.startsWith('出力上限に達しました（自動で4回')))
 })
+
+const lfmModels={data:[{id:'liquid/lfm:free',name:'LFM',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:8192}}]}
+
+test('提供元の上限より大きい最大出力は上限に合わせ、stop でも上限まで出力していれば続きを生成する',async()=>{
+ const bodies=[]
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(lfmModels)
+ bodies.push(JSON.parse(init.body))
+ if(bodies.length===1)return stream([{choices:[{delta:{content:'前半。'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:5,completion_tokens:8192}},'[DONE]'])
+ return stream([{choices:[{delta:{content:'後半。'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:5,completion_tokens:30}},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',limit:32768,messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(bodies[0].max_tokens,8192)
+ assert.equal(bodies.length,2)
+ assert.equal(text(r.out),'前半。後半。')
+ assert.ok(!events(r.out).some(e=>e.error))
+})
+
+test('native_finish_reason が上限を示す場合も続きを生成する',async()=>{
+ let n=0
+ mock(url=>url.includes('/models')?json(lfmModels):stream(++n===1?[{choices:[{delta:{content:'A'}}]},{choices:[{delta:{},finish_reason:'stop',native_finish_reason:'MAX_TOKENS'}]},'[DONE]']:[{choices:[{delta:{content:'B'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(text(r.out),'AB')
+})
+
+test('resume を受け取ると直前の回答の続きだけを返し、重なりとコードブロックの開き直しを除く',async()=>{
+ let sent
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(lfmModels)
+ sent=JSON.parse(init.body)
+ return stream([{choices:[{delta:{content:'```py\nprint("hello")\nprint(2)\n```\n完了'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',resume:'説明\n```py\nx = 0\nprint("hello")\n',resumeFence:true,messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(sent.messages.at(-2).role,'assistant')
+ assert.ok(sent.messages.at(-2).content.endsWith('print("hello")\n'))
+ assert.equal(text(r.out),'print(2)\n```\n完了')
+})

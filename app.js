@@ -31,7 +31,7 @@ function renderModelLimits(){
  if(!draft.length){const p=document.createElement('p');p.textContent='モデルを追加すると、ここでモデルごとに設定できます。';modelLimits.append(p);return}
  for(const m of draft){
   const id=uid(m),row=document.createElement('label'),name=document.createElement('span'),sel=document.createElement('select')
-  name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'');name.title=m.id;row.classList.toggle('now',id===now)
+  name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'')+(m.out?'　1回の上限 '+m.out:'');name.title=m.id;row.classList.toggle('now',id===now)
   for(const [v,t] of [['','共通に従う'],['0','モデル標準'],...LIMITS.map(n=>[String(n),String(n)])]){const o=document.createElement('option');o.value=v;o.textContent=t;sel.append(o)}
   sel.value=limitDraft[id]===undefined?'':String(limitDraft[id])
   sel.setAttribute('aria-label',shortName(m)+'の最大出力トークン')
@@ -1074,6 +1074,7 @@ function complete(chat,m,result){
  if(follow)wrap.scrollTop=wrap.scrollHeight
  }
  refresh()
+ autoExtend(chat,m)
 }
 async function continueInBackground(response,chat,m,controller){
  const job=m.job
@@ -1207,9 +1208,9 @@ function render(el,m){
  if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
  if(m.content&&!m.failed)actions.append(copyMessage(m))
- if(latest&&m.content&&!m.failed&&/^(出力上限|生成時間の上限)/.test(m.problem||'')){
- const more=action('続きを書く',continueReply)
- more.className='regen';more.title='途切れた箇所から続きを生成します'
+ if(latest&&m.content&&!m.failed){
+ const more=action('続きを書く',()=>extendReply(false))
+ more.className='regen';more.title='この回答の続きを生成して、同じ回答につなげます'
  actions.append(more)
  }
  if(latest){
@@ -1660,12 +1661,54 @@ async function regenerate(u){
  if(current!==chat||editAt!==idx)return
  submitChat(!!u.spec?.plan)
 }
-// 出力上限で途切れた回答の続きを、新しい依頼として生成する
-function continueReply(){
- if(generating()||reading||busy){notice.textContent='生成中は使えません';return}
- if(editAt>=0)cancelEdit(false)
- q.value='直前の回答が出力上限で途切れました。途切れた箇所の直後から、前置き・重複なしで続きだけを書いてください。コードブロックの途中なら、新しく ``` で始めてから続きを書いてください。'
- fitInput();submitChat(false)
+// 出力上限で途切れた回答の続きを生成し、同じ回答の末尾につなげる（重なりの除去はサーバー側）
+const AUTO_EXTEND=3
+const cutOff=m=>!!m&&m.role==='assistant'&&!!m.content&&!m.failed&&/^(出力上限|生成時間の上限)/.test(m.problem||'')
+function autoExtend(chat,m){
+ if(!cutOff(m)||(m.ext||0)>=AUTO_EXTEND||chat!==current||chat.at(-1)!==m)return
+ setTimeout(()=>{if(current===chat&&chat.at(-1)===m&&!generating())extendReply(true)},400)
+}
+async function extendReply(auto){
+ const chat=current,m=chat.at(-1)
+ if(!m||m.role!=='assistant'||!m.content||m.failed)return
+ if(generating()||reading||busy){if(!auto)notice.textContent='生成中は使えません';return}
+ if(!active())return settings(5)
+ if(!token())return settings()
+ const service=provider(),modelName=active().id,pool=keys(service)
+ const el=feed.children[chat.indexOf(m)]
+ if(!el)return
+ m.ext=auto?(m.ext||0)+1:0
+ const before=m.content,problem=m.problem
+ delete m.problem
+ busy=new AbortController();refresh()
+ feed.querySelectorAll('.regen').forEach(b=>b.remove())
+ const view={role:'assistant',content:before,reasoning:'',started:Date.now(),phase:'続きを生成中'+(auto?'（自動 '+m.ext+'/'+AUTO_EXTEND+'）':''),cont:0}
+ foreground=view;mountLive(el,view)
+ const payload={provider:service,reason:active().reason,model:modelName,messages:messagesFor(chat.slice(0,-1)),think:false,limit:limitFor(active()),resume:before.slice(-6000),resumeFence:((before.match(/```/g)||[]).length%2===1)}
+ if(service==='dsKey')payload.effort='low'
+ let r
+ try{
+ for(let i=0;i<pool.length;i++){
+ r=await post(pool[i],payload,busy.signal)
+ if(r.ok||![401,402,403,429,500,502,503,504].includes(r.status))break
+ }
+ if(!r.ok)throw Error(await errorText(r,modelName))
+ await consume(r,view)
+ m.content=view.content
+ if(view.problem&&view.content!==before)m.problem=view.problem
+ else if(view.content===before)m.problem=view.problem||'続きを生成できませんでした'
+ }catch(e){
+ m.content=view.content||before
+ m.problem=busy?.signal.aborted?'生成を停止しました':e.message||problem
+ }finally{
+ busy=null;foreground=null
+ delete m.cost
+ persist()
+ render(el,m)
+ if(m.problem)notice.textContent=m.problem
+ refresh()
+ }
+ autoExtend(chat,m)
 }
 async function submitChat(random){
  if(random&&!enabledWords().length){settings(7);warn.textContent='完全ランダムには有効なタグか説明を1件以上登録してください。';return}
@@ -1769,6 +1812,7 @@ async function submitChat(random){
  moveDraft()
  const near=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<110
  render(out,reply);if(near)wrap.scrollTop=wrap.scrollHeight
+ autoExtend(current,reply)
  }else{
  if(reply.planCost)notice.textContent+=' ／ 検索語作成 ・ '+reply.planCost
  if(reply.searchProvider==='DeepSeek')notice.textContent+=' ／ Web検索 $0.00075'

@@ -12,7 +12,7 @@ if(mock){
  const models={data:[
  {id:'mock/thinker:free',name:'Mock Thinker (free)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text','image'],output_modalities:['text']},supported_parameters:['reasoning']},
  {id:'mock/busy:free',name:'Mock Busy (429→OK)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
- {id:'mock/coder:free',name:'Mock Coder (code + length)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/coder:free',name:'Mock Coder (stops at cap like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:20}},
  {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
  let busy=0
@@ -40,13 +40,13 @@ if(mock){
  const resumed=/^あなたの直前の回答は出力上限/.test(body.messages.at(-1)?.content||'')
  if(body.model==='mock/coder:free'&&resumed){
  for(const t of ['```js\n  console.lo','g(i)\n}\nconsole.log("done")\n```\n','続きの説明です。']){send({choices:[{delta:{content:t}}]});await wait(500)}
- send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }
  if(body.model==='mock/coder:free'){
  for(const t of ['コードです。\n\n```python\n','def a():\n','    return 1\n','```\n\n次も：\n```js\n','const x = 1\n','for (let i = 0; i < 3; i++) {\n','  console.log(i)\n'])
  {send({choices:[{delta:{content:t}}]});await wait(600)}
- send({choices:[{delta:{},finish_reason:'length'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }
  for(const t of ['こんにちは！','モックの応答です。\n\n','```js\nconsole.log("hi")\n```\n','以上です。']){send({choices:[{delta:{content:t}}]});await wait(300)}
