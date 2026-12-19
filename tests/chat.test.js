@@ -135,7 +135,7 @@ test('<think>タグ形式の思考も分離する（チャンク境界をまた�
 test('思考だけで出力上限に達した場合は分かりやすく伝える',async()=>{
  mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{reasoning:'長い思考'}}]},{choices:[{delta:{},finish_reason:'length'}]},'[DONE]']))
  const r=await call({provider:'orKey',model:'meta/llama-free:free',think:true,messages:[{role:'user',content:'hi'}]},freshKey())
- assert.ok(events(r.out).some(e=>e.error==='出力上限に達しました'))
+ assert.ok(events(r.out).some(e=>e.error?.startsWith('出力上限に達しました')))
 })
 
 test('NVIDIA: 不正なキーは接続確認で401',async()=>{

@@ -153,7 +153,7 @@ module.exports=async(req,res)=>{
  return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos})
  }
  const body={model,messages,stream:true}
- if([1024,2048,4096,8192].includes(limit))body.max_tokens=limit
+ if([1024,2048,4096,8192,16384,32768].includes(limit))body.max_tokens=limit
  if(free){
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
  if(verified.reason===true&&model!=='openrouter/free')body.reasoning={enabled:!!think}
@@ -348,7 +348,7 @@ module.exports=async(req,res)=>{
  flush()
  if(result.error)break keys
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
- else if(finishCode==='length')result.error='出力上限に達しました'
+ else if(finishCode==='length')result.error='出力上限に達しました。「続きを書く」で続きを生成できます（設定の最大出力トークンを増やすと途切れにくくなります）'
  else if(!result.content||['error','content_filter'].includes(finishCode))result.error=reasoningText&&!result.content?'思考の途中で終了し、回答本文を受け取れませんでした。最大出力トークンを増やすか思考を弱めてください':'回答を取得できませんでした'
  break keys
  }

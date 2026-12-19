@@ -968,21 +968,23 @@ function paintLive(m){
  if(m.content&&!view.touched&&view.thought.open)view.thought.open=false
  }
  if(view.len!==m.content.length){
- view.body.appendData(m.content.slice(view.len));view.len=m.content.length
+ if(m.content.length<view.len){view.body.replaceChildren();view.fixed=0;view.tail=[]}
+ paintBody(view,m.content);view.len=m.content.length
  }
  paintStages(view,m)
  view.status.textContent=progressLabel(m)
  if(follow)wrap.scrollTop=wrap.scrollHeight
 }
 function mountLive(el,m){
- const line=document.createElement('div'),stages=document.createElement('span'),status=document.createElement('span'),body=document.createTextNode('')
+ const line=document.createElement('div'),stages=document.createElement('span'),status=document.createElement('span'),body=document.createElement('div')
+ body.className='liveBody'
  const thought=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('div')
  thought.className='thought live';thought.open=true;thought.hidden=true;text.className='thoughtText'
  thought.append(summary,text)
  line.className='progressLine';stages.className='stages';status.className='progressText'
  line.append(stages,status)
  el.replaceChildren(thought,body,line)
- const view={el,status,stages,body,thought,summary,text,len:0,rlen:0,touched:false}
+ const view={el,status,stages,body,thought,summary,text,len:0,rlen:0,touched:false,fixed:0,tail:[]}
  summary.addEventListener('click',()=>{view.touched=true})
  liveNodes.set(m,view)
  paintLive(m)
@@ -1078,6 +1080,32 @@ function copyMessage(m){
  b.ariaLabel=m.role==='user'?'メッセージをコピー':'回答全文をコピー'
  return b
 }
+// コードブロック。open=true は生成途中（閉じの ``` がまだ来ていない）
+function codeBlock(lang,code,open){
+ const pre=document.createElement('pre')
+ pre.innerHTML='<div class=row><span></span><button class=end>コピー</button></div><code></code>'
+ pre.querySelector('span').textContent=(lang||'text')+(open?' ・ 生成中…':'');pre.lastChild.textContent=code
+ pre.querySelector('button').onclick=async function(){try{await navigator.clipboard.writeText(pre.lastChild.textContent);this.textContent='コピー済み'}catch{this.textContent='手動でコピーしてください'}}
+ if(open)pre.classList.add('open')
+ return pre
+}
+const FENCE=/```([^\n`]*)\n([\s\S]*?)```/g
+// 生成中の本文を描画。閉じたコードブロックまでは確定させ、残り（書きかけのブロックを含む）だけ毎回描き直す
+function paintBody(view,text){
+ view.tail.forEach(n=>n.remove());view.tail=[]
+ const put=n=>{view.body.append(n);return n}
+ FENCE.lastIndex=view.fixed
+ let match
+ while((match=FENCE.exec(text))){
+ put(document.createTextNode(text.slice(view.fixed,match.index)))
+ put(codeBlock(match[1],match[2].replace(/\n$/,''),false))
+ view.fixed=match.index+match[0].length;FENCE.lastIndex=view.fixed
+ }
+ const rest=text.slice(view.fixed),open=rest.match(/```([^\n`]*)\n([\s\S]*)$/)
+ if(open){
+ view.tail.push(put(document.createTextNode(rest.slice(0,open.index))),put(codeBlock(open[1],open[2],true)))
+ }else view.tail.push(put(document.createTextNode(rest)))
+}
 function render(el,m){
  if(m.job)return mountLive(el,m)
  liveNodes.delete(m)
@@ -1094,15 +1122,14 @@ function render(el,m){
  d.append(sum,text);el.append(d)
  }
  let last=0
- for(let match of m.content.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)){
+ for(let match of m.content.matchAll(FENCE)){
  el.append(m.content.slice(last,match.index))
- const pre=document.createElement('pre'),code=match[2].replace(/\n$/,'')
- pre.innerHTML='<div class=row><span></span><button class=end>コピー</button></div><code></code>'
- pre.querySelector('span').textContent=match[1]||'text';pre.lastChild.textContent=code
- pre.querySelector('button').onclick=async function(){try{await navigator.clipboard.writeText(code);this.textContent='コピー済み'}catch{this.textContent='手動でコピーしてください'}}
- el.append(pre);last=match.index+match[0].length
+ el.append(codeBlock(match[1],match[2].replace(/\n$/,''),false));last=match.index+match[0].length
  }
- el.append(m.content.slice(last))
+ // 出力上限などで閉じられなかったブロックもコードとして表示する
+ const rest=m.content.slice(last),open=rest.match(/```([^\n`]*)\n([\s\S]*)$/)
+ if(open)el.append(rest.slice(0,open.index),codeBlock(open[1],open[2],false))
+ else el.append(rest)
  if(m.role==='user'){
  if(m.settingsSummary){
  const details=document.createElement('details'),summary=document.createElement('summary')
@@ -1161,6 +1188,11 @@ function render(el,m){
  if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
  if(m.content&&!m.failed)actions.append(copyMessage(m))
+ if(latest&&m.content&&!m.failed&&/^出力上限/.test(m.problem||'')){
+ const more=action('続きを書く',continueReply)
+ more.className='regen';more.title='途切れた箇所から続きを生成します'
+ actions.append(more)
+ }
  if(latest){
  const again=action(m.failed?'もう一度送る':'別の回答を作る',()=>regenerate(u))
  again.className='regen';again.title='同じ依頼でもう一度生成します。履歴の「…」から直前の回答に戻せます'
@@ -1608,6 +1640,13 @@ async function regenerate(u){
  }
  if(current!==chat||editAt!==idx)return
  submitChat(!!u.spec?.plan)
+}
+// 出力上限で途切れた回答の続きを、新しい依頼として生成する
+function continueReply(){
+ if(generating()||reading||busy){notice.textContent='生成中は使えません';return}
+ if(editAt>=0)cancelEdit(false)
+ q.value='直前の回答が出力上限で途切れました。途切れた箇所の直後から、前置き・重複なしで続きだけを書いてください。コードブロックの途中なら、新しく ``` で始めてから続きを書いてください。'
+ fitInput();submitChat(false)
 }
 async function submitChat(random){
  if(random&&!enabledWords().length){settings(7);warn.textContent='完全ランダムには有効なタグか説明を1件以上登録してください。';return}

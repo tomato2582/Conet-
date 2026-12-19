@@ -12,6 +12,7 @@ if(mock){
  const models={data:[
  {id:'mock/thinker:free',name:'Mock Thinker (free)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text','image'],output_modalities:['text']},supported_parameters:['reasoning']},
  {id:'mock/busy:free',name:'Mock Busy (429→OK)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/coder:free',name:'Mock Coder (code + length)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
  {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
  let busy=0
@@ -36,6 +37,12 @@ if(mock){
  await wait(700)
  if(think)for(const t of ['ユーザーは挨拶をしている。','\n返事は短く、','明るい雰囲気で。','\n日本語で答える。','\n例も1つ添えると親切かもしれない。'])
  {send({choices:[{delta:{reasoning:t}}]});await wait(450)}
+ if(body.model==='mock/coder:free'){
+ for(const t of ['コードです。\n\n```python\n','def a():\n','    return 1\n','```\n\n次も：\n```js\n','const x = 1\n','for (let i = 0; i < 3; i++) {\n','  console.log(i)\n'])
+ {send({choices:[{delta:{content:t}}]});await wait(600)}
+ send({choices:[{delta:{},finish_reason:'length'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
+ }
  for(const t of ['こんにちは！','モックの応答です。\n\n','```js\nconsole.log("hi")\n```\n','以上です。']){send({choices:[{delta:{content:t}}]});await wait(300)}
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close()

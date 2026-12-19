@@ -73,7 +73,7 @@ pre button:hover{background:#ffffff20}
 <label id=dsThinking hidden>思考レベル（DeepSeek公式）<select id=dsEffort><option value=off>OFF</option><option value=low>低</option><option value=high>高（標準）</option><option value=max>最大</option></select></label>
 <label id=generalThinking class=setting><span>思考モード<small>対応するモデルで推論を有効にします。</small></span><input type=checkbox id=think></label>
 <label class=setting><span>Web検索を必須にする<small>選択中のモデルを追加で1回呼び出し、依頼・会話履歴・今回の添付画像・制作条件から検索語を作ります。検索語はDeepSeek公式では専用検索API、その他はTavilyに送信します。失敗・0件なら生成を中止します。DeepSeekでは検索語作成のトークン料金と検索成功1回 $0.00075 が生成料金に加わります。</small></span><input type=checkbox id=webSearch></label>
-<h4>出力</h4><label>最大出力トークン<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option></select></label>
+<h4>出力</h4><label>最大出力トークン<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
 <div class=row><h4 id=countModels>使用中</h4><button id=reloadModels class=end>↻ 一覧を更新</button></div>
@@ -522,7 +522,7 @@ nav .chatLink[aria-pressed]:before{position:absolute;left:8px;top:50%;transform:
 .messageActions{flex-wrap:wrap}
 .messageActions svg{width:15px;height:15px}
 </style>
-<style id=v36>
+<style id=v36>.liveBody{display:contents}pre.open{outline:1px dashed #7a7f8c}
 /* v35: ボタン類は横スクロールせず折り返す */
 main #tabs{flex-wrap:wrap;overflow:visible;row-gap:5px}
 main #tabs button{flex:1 1 auto}
@@ -555,4 +555,4 @@ main #tabs:after{content:'';flex:100 1 0}
 .messageActions .regen{color:#176858}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
 </style>
-<script src="/app.js?v=36"></script><script src="/computer.js?v=37"></script></html>
+<script src="/app.js?v=37"></script><script src="/computer.js?v=37"></script></html>
