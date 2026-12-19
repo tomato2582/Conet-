@@ -153,6 +153,8 @@ module.exports=async(req,res)=>{
  return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos})
  }
  const body={model,messages,stream:true}
+ const AUTO_ROUNDS=4,AUTO_WINDOW=170000,CONTINUE_TAIL=6000
+ const CONTINUE_PROMPT='あなたの直前の回答は出力上限で途切れました。途切れた位置の直後の文字から、続きだけをそのまま出力してください。前置き・挨拶・説明・すでに書いた部分の繰り返しは書かないでください。コードブロックの途中で途切れた場合は ``` を新しく書かず、コードの続きをそのまま書いてください。'
  if([1024,2048,4096,8192,16384,32768].includes(limit))body.max_tokens=limit
  if(free){
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
@@ -231,8 +233,19 @@ module.exports=async(req,res)=>{
  if(reasoningText.length<REASON_CAP)reasoningText+=text.slice(0,REASON_CAP-reasoningText.length)
  emit({reasoning:text})
  }
+ // 自動継続の直後は、前回の末尾と重なる書き出しや、開いたままのコードブロックを開き直す ``` を取り除く
+ let guard=null
+ function trimJoin(text){
+ let t=text
+ if(((result.content.match(/```/g)||[]).length%2===1))t=t.replace(/^\s*```[^\n`]*\n/,'')
+ const end=result.content.slice(-600)
+ for(let k=Math.min(t.length,end.length);k>=12;k--)if(end.endsWith(t.slice(0,k))){t=t.slice(k);break}
+ return t
+ }
+ function release(){if(guard===null)return;const t=trimJoin(guard);guard=null;answer(t)}
  function answer(text){
  if(!text)return
+ if(guard!==null){guard+=text;if(guard.length<200)return;text=trimJoin(guard);guard=null;if(!text)return}
  if(thinkStart&&!thinkMs){thinkMs=Date.now()-thinkStart;emit({thinkMs})}
  reasoning=false;sent=true
  result.content+=text
@@ -261,9 +274,11 @@ module.exports=async(req,res)=>{
  pending=pending.slice(pending.length-keep)
  }
  function flush(){
- if(!pending)return
+ if(pending){
  const rest=pending;pending=''
  if(tagMode===true)think(rest);else answer(rest)
+ }
+ release()
  }
  function accept(line){
  if(!line.startsWith('data:'))return
@@ -281,7 +296,10 @@ module.exports=async(req,res)=>{
  if(d.tool_calls?.some(t=>t.function?.name?.includes('search'))||d.web_search_results)emit({phase:'searching'})
  if(typeof d.content==='string'&&d.content)content(d.content)
  }
+ const began=Date.now()
  try{
+ for(let round=0;;round++){
+ let cut=false
  keys:for(const Authorization of pool){
  for(let attempt=0;attempt<3;attempt++){
  signal.throwIfAborted()
@@ -348,10 +366,24 @@ module.exports=async(req,res)=>{
  flush()
  if(result.error)break keys
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
- else if(finishCode==='length')result.error='出力上限に達しました。「続きを書く」で続きを生成できます（制作設定の「出力」でこのモデルの最大出力トークンを増やすと途切れにくくなります）'
+ else if(finishCode==='length')cut=true
  else if(!result.content||['error','content_filter'].includes(finishCode))result.error=reasoningText&&!result.content?'思考の途中で終了し、回答本文を受け取れませんでした。最大出力トークンを増やすか思考を弱めてください':'回答を取得できませんでした'
  break keys
  }
+ }
+ if(!cut)break
+ // 出力上限で切れたら、同じ回答の続きを自動で生成してつなげる（提供元の上限より長い回答に対応）
+ if(!result.content||round>=AUTO_ROUNDS||Date.now()-began>AUTO_WINDOW){
+ result.error=round?'出力上限に達しました（自動で'+round+'回続きを生成しましたが、まだ途中です）。「続きを書く」でさらに続けられます':'出力上限に達しました。「続きを書く」で続きを生成できます（制作設定の「出力」でこのモデルの最大出力トークンを増やすと途切れにくくなります）'
+ break
+ }
+ const tail=result.content.length>CONTINUE_TAIL?'（前半は省略）…'+result.content.slice(-CONTINUE_TAIL):result.content
+ body.messages=[...messages,{role:'assistant',content:tail},{role:'user',content:CONTINUE_PROMPT}]
+ if(body.reasoning)body.reasoning={enabled:false}
+ if(body.chat_template_kwargs)body.chat_template_kwargs={enable_thinking:false}
+ if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
+ finished=false;finishCode=undefined;sent=false;tagMode=null;pending='';guard=''
+ emit({phase:'continuing',round:round+1})
  }
  }catch{result.error=stop.signal.aborted?'生成を停止しました':signal.aborted?'生成時間の上限に達しました':'APIとの通信が途切れました'}
  finally{clearInterval(timer)}

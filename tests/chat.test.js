@@ -182,3 +182,28 @@ test('受信開始後の再試行で失敗しても、ストリーム内のエ�
  assert.ok(events(r.out).some(e=>typeof e.error==='string'&&e.error.includes('(400)')))
  assert.ok(r.out.includes('[DONE]'))
 })
+
+test('出力上限で切れたら自動で続きを生成し、重なりと開き直しの ``` を取り除いてつなげる',async()=>{
+ let round=0
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(orModels)
+ round++
+ if(round===1)return stream([{choices:[{delta:{content:'説明です。\n```js\nconst a = 1\nconsole.log(a)\n'}}]},{choices:[{delta:{},finish_reason:'length'}]},'[DONE]'])
+ const body=JSON.parse(init.body)
+ assert.equal(body.messages.at(-2).role,'assistant')
+ assert.match(body.messages.at(-1).content,/^あなたの直前の回答は出力上限/)
+ return stream([{choices:[{delta:{content:'```js\nconsole.log(a)\n'}}]},{choices:[{delta:{content:'const b = 2\n```\n終わり。'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(text(r.out),'説明です。\n```js\nconst a = 1\nconsole.log(a)\nconst b = 2\n```\n終わり。')
+ assert.ok(events(r.out).some(e=>e.phase==='continuing'&&e.round===1))
+ assert.ok(!events(r.out).some(e=>e.error))
+})
+
+test('自動継続は回数に上限があり、超えたら「続きを書く」を案内する',async()=>{
+ let n=0
+ mock(url=>url.includes('/models')?json(orModels):stream([{choices:[{delta:{content:'部分'+(++n)+'。'}}]},{choices:[{delta:{},finish_reason:'length'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(n,5)
+ assert.ok(events(r.out).some(e=>e.error?.startsWith('出力上限に達しました（自動で4回')))
+})

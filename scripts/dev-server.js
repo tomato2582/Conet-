@@ -37,6 +37,12 @@ if(mock){
  await wait(700)
  if(think)for(const t of ['ユーザーは挨拶をしている。','\n返事は短く、','明るい雰囲気で。','\n日本語で答える。','\n例も1つ添えると親切かもしれない。'])
  {send({choices:[{delta:{reasoning:t}}]});await wait(450)}
+ const resumed=/^あなたの直前の回答は出力上限/.test(body.messages.at(-1)?.content||'')
+ if(body.model==='mock/coder:free'&&resumed){
+ for(const t of ['```js\n  console.lo','g(i)\n}\nconsole.log("done")\n```\n','続きの説明です。']){send({choices:[{delta:{content:t}}]});await wait(500)}
+ send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
+ }
  if(body.model==='mock/coder:free'){
  for(const t of ['コードです。\n\n```python\n','def a():\n','    return 1\n','```\n\n次も：\n```js\n','const x = 1\n','for (let i = 0; i < 3; i++) {\n','  console.log(i)\n'])
  {send({choices:[{delta:{content:t}}]});await wait(600)}

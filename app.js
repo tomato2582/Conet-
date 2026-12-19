@@ -1031,8 +1031,9 @@ async function consume(response,m){
  if(e.phase==='thinking'||d?.reasoning_content||d?.reasoning)m.phase='思考中'
  if(e.phase==='searching')m.phase='Web検索中'
  if(e.phase==='waiting')m.phase='応答待ち'
+ if(e.phase==='continuing'){m.cont=e.round;m.phase='出力上限のため続きを自動生成中（'+e.round+'回目）'}
  if(e.phase==='retrying')m.phase='混雑のため再接続中（'+(e.attempt||2)+'回目）'
- if(d?.content){m.content+=d.content;m.phase='回答中'}
+ if(d?.content){m.content+=d.content;m.phase=m.cont?'回答中（自動で続きを生成 '+m.cont+'回目）':'回答中'}
  }
  while(!done){
  const part=await reader.read()
@@ -1057,7 +1058,7 @@ function complete(chat,m,result){
  trimThought(m)
  if(!m.content){m.content=m.problem||'回答を取得できませんでした';m.failed=true;delete m.problem}
  if(!m.stopped&&!m.failed&&(m.service?m.service==='dsKey':m.model.startsWith('deepseek-')))m.cost=cost(m.usage,m.model,new Date(m.started))
- delete m.job;delete m.phase;delete m.usage;delete m.usesSearch
+ delete m.job;delete m.phase;delete m.cont;delete m.usage;delete m.usesSearch
  if(m.failed&&chat[0]?.editBackup?.index===chat.length-2&&chat.at(-1)===m){
  const reason=m.content
  if(undoEdit(chat,true)){
@@ -1206,7 +1207,7 @@ function render(el,m){
  if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
  if(m.content&&!m.failed)actions.append(copyMessage(m))
- if(latest&&m.content&&!m.failed&&/^出力上限/.test(m.problem||'')){
+ if(latest&&m.content&&!m.failed&&/^(出力上限|生成時間の上限)/.test(m.problem||'')){
  const more=action('続きを書く',continueReply)
  more.className='regen';more.title='途切れた箇所から続きを生成します'
  actions.append(more)
@@ -1760,7 +1761,7 @@ async function submitChat(random){
  finally{
  busy=null;foreground=null
  if(detached){refresh();return}
- delete reply.phase;delete reply.usage;delete reply.usesSearch
+ delete reply.phase;delete reply.cont;delete reply.usage;delete reply.usesSearch
  trimThought(reply)
  if(reply.content){
  if(paid&&!reply.job&&usage)reply.cost=cost(usage,modelName,start)
