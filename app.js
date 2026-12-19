@@ -22,6 +22,23 @@ choices=choices.filter(m=>{
 }).map(m=>({...m,rate:m.provider==='dsKey'?'有料':'無料'}))
 localStorage.conetModels=JSON.stringify(choices)
 const active=()=>choices.find(m=>uid(m)===model.value)
+const LIMITS=[1024,2048,4096,8192,16384,32768]
+let limitDraft={}
+function limitFor(m){const v=m&&cfg.limits?.[uid(m)];return v===undefined||v===null?cfg.limit:v}
+function renderModelLimits(){
+ const now=active()&&uid(active())
+ modelLimits.replaceChildren()
+ if(!draft.length){const p=document.createElement('p');p.textContent='モデルを追加すると、ここでモデルごとに設定できます。';modelLimits.append(p);return}
+ for(const m of draft){
+  const id=uid(m),row=document.createElement('label'),name=document.createElement('span'),sel=document.createElement('select')
+  name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'');name.title=m.id;row.classList.toggle('now',id===now)
+  for(const [v,t] of [['','共通に従う'],['0','モデル標準'],...LIMITS.map(n=>[String(n),String(n)])]){const o=document.createElement('option');o.value=v;o.textContent=t;sel.append(o)}
+  sel.value=limitDraft[id]===undefined?'':String(limitDraft[id])
+  sel.setAttribute('aria-label',shortName(m)+'の最大出力トークン')
+  sel.onchange=()=>{if(sel.value==='')delete limitDraft[id];else limitDraft[id]=Number(sel.value)}
+  row.append(name,sel);modelLimits.append(row)
+ }
+}
 const provider=()=>active()?.provider
 const vision=()=>!!active()&&active().image===true
 const serviceOrder=['orKey','nvKey','ocKey','dsKey']
@@ -269,6 +286,7 @@ function tab(i){
  prefs.classList.toggle("bankDrawer",i===7)
  panes.scrollTop=0
  if(i===5)loadModels()
+ if(i===4)renderModelLimits()
  paneTitle.textContent=tabNames[i]
  Array.from(tabs.children).slice(0,tabNames.length).forEach((b,j)=>{b.classList.toggle('active',i===j);panes.children[j].hidden=i!==j})
 }
@@ -827,7 +845,7 @@ function settings(i=0){
  dsEffort.value=deepEffort()
  draft=choices.slice();source=provider()||'orKey';findModel.value='';warn.textContent=''
  for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();keys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
- rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||''
+ rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits}
  refsList.replaceChildren();(cfg.refs||[]).forEach(addRef)
  ruleEditor.replaceChildren();(cfg.buttons||[]).forEach(addRule)
  if(!ruleEditor.children.length)addRule()
@@ -847,7 +865,7 @@ save.onclick=async()=>{
  if(!bank){warn.textContent=bankPreview.textContent;return}
  }
  if(editingBank&&bulkMode&&replaceBank.checked&&cfg.bank?.length&&serializeWords(bank)!==serializeWords(cfg.bank)&&!confirm('現在のワードバンク全'+cfg.bank.length+'件を、入力した'+bank.length+'件で置き換えますか？'))return
- let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value)}
+ let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft}}
  try{
  save.disabled=true
  const values={tavKey:tavKey.value.trim()}
@@ -1690,7 +1708,7 @@ async function submitChat(random){
  render(out.previousSibling,user)
  }
  busy.signal.throwIfAborted()
- const payload={provider:service,reason:active().reason,model:modelName,messages,...thinkingOptions(service),search:mustSearch,limit:cfg.limit}
+ const payload={provider:service,reason:active().reason,model:modelName,messages,...thinkingOptions(service),search:mustSearch,limit:limitFor(active())}
  const pool=keys(provider())
  if(mustSearch){
  reply.phase='検索対象とキーワードを選定中';paintLive(reply)

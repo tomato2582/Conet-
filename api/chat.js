@@ -348,7 +348,7 @@ module.exports=async(req,res)=>{
  flush()
  if(result.error)break keys
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
- else if(finishCode==='length')result.error='出力上限に達しました。「続きを書く」で続きを生成できます（設定の最大出力トークンを増やすと途切れにくくなります）'
+ else if(finishCode==='length')result.error='出力上限に達しました。「続きを書く」で続きを生成できます（制作設定の「出力」でこのモデルの最大出力トークンを増やすと途切れにくくなります）'
  else if(!result.content||['error','content_filter'].includes(finishCode))result.error=reasoningText&&!result.content?'思考の途中で終了し、回答本文を受け取れませんでした。最大出力トークンを増やすか思考を弱めてください':'回答を取得できませんでした'
  break keys
  }
