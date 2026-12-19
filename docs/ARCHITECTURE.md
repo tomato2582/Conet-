@@ -117,3 +117,16 @@ OpenRouter / NVIDIA / OrcaRouter / DeepSeek
 - 画面のファイルを変えたら `index.html` 末尾の `?v=` を上げてください。
 - `api/chat.js` を変えたら `npm test` を実行してください。
 - 本番ドメインは変えないでください（README 参照）。
+
+## Luma 連携（computer.js）
+
+Conet の「Computer Use」ボタンは Luma（https://luma-viewer-369.vercel.app/#conet）を開き、MessageChannel でつなぎます。
+Luma から届いた命名リクエスト（`provider` / `model` / `thinking` を含む）を、Conet に保存されたキーで **Luma の** `/api/name` に転送します。
+
+| Luma の provider | 使う Conet のキー |
+|---|---|
+| deepseek | dsKey |
+| openrouter | orKey |
+| venice / custom | なし（Luma 側のキーを使う） |
+
+Luma の `/api/name` は `Origin: https://conet-panda.vercel.app` にだけ CORS を許可しています。Conet の `api/name.js` は旧版互換用（DeepSeek のみ）です。
