@@ -25,18 +25,36 @@ const active=()=>choices.find(m=>uid(m)===model.value)
 const LIMITS=[1024,2048,4096,8192,16384,32768]
 let limitDraft={}
 function limitFor(m){const v=m&&cfg.limits?.[uid(m)];return v===undefined||v===null?cfg.limit:v}
+const LENGTHS=[2000,4000,6000,10000,15000]
+let lengthDraft={}
+// 回答の長さの指示（文字数）。自動＝そのモデルの1回の上限から余裕を持たせた文字数
+function lengthFor(m){
+ if(!m)return 0
+ const v=cfg.lengths?.[uid(m)]
+ if(v==='off')return 0
+ if(typeof v==='number'&&v>0)return v
+ const caps=[limitFor(m),m.out].filter(n=>n>0)
+ if(!caps.length)return 0
+ return Math.max(2000,Math.round(Math.min(...caps)*1.2/1000)*1000)
+}
+function lengthNote(n){return '\n\n【出力の長さ】この回答は全体でおよそ'+n+'文字以内に収めてください。収まりそうにない場合は、優先度の高い内容に絞って簡潔にまとめ、途中で切れずに最後まで書き終えることを最優先してください。コードも必要な部分に絞ってください。'}
+function pickList(options,value,label,onchange){
+ const sel=document.createElement('select')
+ for(const [v,t] of options){const o=document.createElement('option');o.value=v;o.textContent=t;sel.append(o)}
+ sel.value=value;sel.setAttribute('aria-label',label);sel.onchange=()=>onchange(sel.value)
+ return sel
+}
 function renderModelLimits(){
  const now=active()&&uid(active())
  modelLimits.replaceChildren()
  if(!draft.length){const p=document.createElement('p');p.textContent='モデルを追加すると、ここでモデルごとに設定できます。';modelLimits.append(p);return}
  for(const m of draft){
-  const id=uid(m),row=document.createElement('label'),name=document.createElement('span'),sel=document.createElement('select')
-  name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'')+(m.out?'　1回の上限 '+m.out:'');name.title=m.id;row.classList.toggle('now',id===now)
-  for(const [v,t] of [['','共通に従う'],['0','モデル標準'],...LIMITS.map(n=>[String(n),String(n)])]){const o=document.createElement('option');o.value=v;o.textContent=t;sel.append(o)}
-  sel.value=limitDraft[id]===undefined?'':String(limitDraft[id])
-  sel.setAttribute('aria-label',shortName(m)+'の最大出力トークン')
-  sel.onchange=()=>{if(sel.value==='')delete limitDraft[id];else limitDraft[id]=Number(sel.value)}
-  row.append(name,sel);modelLimits.append(row)
+  const id=uid(m),row=document.createElement('div'),name=document.createElement('span'),pair=document.createElement('div')
+  row.className='limitRow';row.classList.toggle('now',id===now);pair.className='limitPair'
+  name.textContent=names[m.provider]+' / '+shortName(m)+(id===now?'（使用中）':'')+(m.out?'　1回の上限 '+m.out+'トークン':'');name.title=m.id
+  const limitSel=pickList([['','上限：共通に従う'],['0','上限：モデル標準'],...LIMITS.map(n=>[String(n),'上限：'+n])],limitDraft[id]===undefined?'':String(limitDraft[id]),shortName(m)+'の最大出力トークン',v=>{if(v==='')delete limitDraft[id];else limitDraft[id]=Number(v)})
+  const lengthSel=pickList([['','長さ：自動'],['off','長さ：指示しない'],...LENGTHS.map(n=>[String(n),'長さ：約'+n+'字'])],lengthDraft[id]===undefined?'':String(lengthDraft[id]),shortName(m)+'の回答の長さ',v=>{if(v==='')delete lengthDraft[id];else lengthDraft[id]=v==='off'?'off':Number(v)})
+  pair.append(limitSel,lengthSel);row.append(name,pair);modelLimits.append(row)
  }
 }
 const provider=()=>active()?.provider
@@ -845,7 +863,7 @@ function settings(i=0){
  dsEffort.value=deepEffort()
  draft=choices.slice();source=provider()||'orKey';findModel.value='';warn.textContent=''
  for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();keys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
- rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits}
+ rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths}
  refsList.replaceChildren();(cfg.refs||[]).forEach(addRef)
  ruleEditor.replaceChildren();(cfg.buttons||[]).forEach(addRule)
  if(!ruleEditor.children.length)addRule()
@@ -865,7 +883,7 @@ save.onclick=async()=>{
  if(!bank){warn.textContent=bankPreview.textContent;return}
  }
  if(editingBank&&bulkMode&&replaceBank.checked&&cfg.bank?.length&&serializeWords(bank)!==serializeWords(cfg.bank)&&!confirm('現在のワードバンク全'+cfg.bank.length+'件を、入力した'+bank.length+'件で置き換えますか？'))return
- let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft}}
+ let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft},lengths:{...lengthDraft}}
  try{
  save.disabled=true
  const values={tavKey:tavKey.value.trim()}
@@ -1025,6 +1043,7 @@ async function consume(response,m){
  lastUpdate.set(m,Date.now())
  if(e.error)error=typeof e.error==='string'?e.error:'モデルが応答できませんでした'
  if(e.usage)m.usage=e.usage
+ if(e.meta)m.meta=e.meta
  const d=e.choices?.[0]?.delta
  if(typeof e.reasoning==='string'&&e.reasoning){m.reasoning=(m.reasoning||'')+e.reasoning;if(!m.content)m.phase='思考中'}
  if(typeof e.thinkMs==='number')m.thinkMs=e.thinkMs
@@ -1054,6 +1073,7 @@ function complete(chat,m,result){
  m.usage=result.usage
  if(result.reasoning)m.reasoning=result.reasoning
  if(result.thinkMs)m.thinkMs=result.thinkMs
+ if(result.meta)m.meta=result.meta
  }
  trimThought(m)
  if(!m.content){m.content=m.problem||'回答を取得できませんでした';m.failed=true;delete m.problem}
@@ -1208,6 +1228,7 @@ function render(el,m){
  if(m.content&&!m.failed||latest){
  const actions=document.createElement('div');actions.className='messageActions'
  if(m.content&&!m.failed)actions.append(copyMessage(m))
+ if(latest&&m.meta){const d=m.meta,info=document.createElement('small');info.className='endInfo';info.textContent='終了 '+(d.finish||'—')+(d.native&&d.native!==d.finish?'/'+d.native:'')+' ・ 出力 '+(d.tokens??'?')+(d.cap?'/'+d.cap:'')+'トークン'+(d.rounds?' ・ 自動継続 '+d.rounds+'回':'');info.title='回答の終わり方（不具合の調査用）';actions.append(info)}
  if(latest&&m.content&&!m.failed){
  const more=action('続きを書く',()=>extendReply(false))
  more.className='regen';more.title='この回答の続きを生成して、同じ回答につなげます'
@@ -1681,7 +1702,7 @@ async function extendReply(auto){
  const before=m.content,problem=m.problem
  delete m.problem
  busy=new AbortController();refresh()
- feed.querySelectorAll('.regen').forEach(b=>b.remove())
+ feed.querySelectorAll('.regen,.endInfo').forEach(b=>b.remove())
  const view={role:'assistant',content:before,reasoning:'',started:Date.now(),phase:'続きを生成中'+(auto?'（自動 '+m.ext+'/'+AUTO_EXTEND+'）':''),cont:0}
  foreground=view;mountLive(el,view)
  const payload={provider:service,reason:active().reason,model:modelName,messages:messagesFor(chat.slice(0,-1)),think:false,limit:limitFor(active()),resume:before.slice(-6000),resumeFence:((before.match(/```/g)||[]).length%2===1)}
@@ -1695,6 +1716,7 @@ async function extendReply(auto){
  if(!r.ok)throw Error(await errorText(r,modelName))
  await consume(r,view)
  m.content=view.content
+ if(view.meta)m.meta=view.meta
  if(view.problem&&view.content!==before)m.problem=view.problem
  else if(view.content===before)m.problem=view.problem||'続きを生成できませんでした'
  }catch(e){
@@ -1740,7 +1762,7 @@ async function submitChat(random){
  user.settingsSummary=counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
  if(idx>=0)user.edited=true
  const messages=messagesFor([...history,user],custom)
- feed.querySelectorAll('.regen').forEach(b=>b.remove())
+ feed.querySelectorAll('.regen,.endInfo').forEach(b=>b.remove())
  bubble(user);let out=bubble({role:'assistant',content:''})
  reply.started=Date.now();reply.phase='接続中';foreground=reply;mountLive(out,reply)
  let detached=false
@@ -1771,6 +1793,8 @@ async function submitChat(random){
  payload.messages.at(-1).content+='\n\n【今回の追加指定】選択中のボタン '+JSON.stringify(names)+' の説明にある全'+names.length+'件の指示を反映してください。'
  }
  // Reinforce only this request. Never append settings to the stored conversation or web query.
+ const budget=lengthFor(active())
+ if(budget)payload.messages.at(-1).content+=lengthNote(budget)
  if(custom)payload.messages.at(-1).content+='\n\n【回答時の最優先条件・再掲】以下は同じ共通カスタム指示です。今回の依頼に適用し、複数案では各案で守ってください。\n'+custom+'\n【再掲ここまで】'
  if(attachment){
  const last=payload.messages.at(-1)

@@ -162,7 +162,7 @@ module.exports=async(req,res)=>{
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
  if(verified.reason===true&&model!=='openrouter/free')body.reasoning={enabled:!!think}
  }
- if(free)body.stream_options={include_usage:true}
+ if(free){body.stream_options={include_usage:true};body.usage={include:true}}
  // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
  const cap=verified?.out>0?verified.out:0
  if(cap&&body.max_tokens>cap)body.max_tokens=cap
@@ -236,7 +236,7 @@ module.exports=async(req,res)=>{
  const timer=stopPath?setInterval(checkStop,3000):null
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
- let finished=false,reasoning=false,finishCode,nativeCode='',reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ let finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
  // 思考（推論）テキストを受け取ったらそのまま画面へ流す
  function think(text){
@@ -305,6 +305,7 @@ module.exports=async(req,res)=>{
  const choice=event.choices?.[0],d=choice?.delta||choice?.message||{}
  if(choice?.finish_reason)finishCode=choice.finish_reason
  if(choice?.native_finish_reason)nativeCode=String(choice.native_finish_reason)
+ if(typeof event.id==='string'&&event.id)genId=event.id
  if(event.usage){result.usage=event.usage;roundTokens=event.usage.completion_tokens;emit({usage:event.usage})}
  const thought=typeof d.reasoning_content==='string'&&d.reasoning_content?d.reasoning_content:typeof d.reasoning==='string'&&d.reasoning?d.reasoning:Array.isArray(d.reasoning_details)?d.reasoning_details.map(x=>typeof x?.text==='string'?x.text:typeof x?.summary==='string'?x.summary:'').join(''):typeof d.thinking==='string'?d.thinking:''
  if(thought)think(thought)
@@ -314,6 +315,17 @@ module.exports=async(req,res)=>{
  }
  const began=Date.now()
  let roundTokens=null
+ // 使用量が届かず本文が長いときは、OpenRouter の生成記録で出力トークン数と終了理由を確かめる
+ async function generationStats(){
+ if(!free||!genId||roundTokens!=null||!cap||result.content.length-roundStart<cap*0.8)return
+ for(let i=0;i<3;i++){
+ await sleep(900*(i+1))
+ try{
+ const r=await fetch(base+'/generation?id='+encodeURIComponent(genId),{headers:{...options.headers,Authorization:usedKey},signal:AbortSignal.timeout(8000)})
+ if(r.ok){const g=(await r.json()).data||{};roundTokens=g.native_tokens_completion??g.tokens_completion??null;if(g.native_finish_reason)nativeCode=String(g.native_finish_reason);return}
+ }catch{}
+ }
+ }
  const roundUsage=()=>Number(roundTokens)||0
  const LENGTH_CODES=/^(length|max_tokens|max_output_tokens|max_completion_tokens)$/i
  try{
@@ -384,6 +396,8 @@ module.exports=async(req,res)=>{
  }finally{clearInterval(watch)}
  flush()
  if(result.error)break keys
+ usedKey=Authorization
+ if(!LENGTH_CODES.test(finishCode||'')&&!LENGTH_CODES.test(nativeCode))await generationStats()
  if(!finished&&!finishCode)result.error='回答の受信が途中で終了しました'
  // 上限で切れた合図は提供元ごとに違う。finish_reason が stop でも、出力トークン数が上限に届いていれば切れたとみなす
  else if(LENGTH_CODES.test(finishCode||'')||LENGTH_CODES.test(nativeCode)||(body.max_tokens||cap)&&roundUsage()>=(body.max_tokens||cap)*0.97)cut=true
@@ -398,12 +412,16 @@ module.exports=async(req,res)=>{
  break
  }
  continuing(resume+result.content)
+ rounds=round+1;roundStart=result.content.length;genId=''
  finished=false;finishCode=undefined;nativeCode='';roundTokens=null;sent=false;tagMode=null;pending='';guard=''
  emit({phase:'continuing',round:round+1})
  }
  }catch{result.error=stop.signal.aborted?'生成を停止しました':signal.aborted?'生成時間の上限に達しました':'APIとの通信が途切れました'}
  finally{clearInterval(timer)}
  if(reasoningText){result.reasoning=reasoningText;result.thinkMs=thinkMs||(thinkStart?Date.now()-thinkStart:0)}
+ // 切れ方の診断（画面の回答下に小さく表示）
+ result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds}
+ emit({meta:result.meta})
  if(result.error)emit({error:result.error})
  emit('[DONE]')
  if(live&&!res.destroyed&&!res.writableEnded)res.end()

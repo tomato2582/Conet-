@@ -244,3 +244,18 @@ test('resume を受け取ると直前の回答の続きだけを返し、重な�
  assert.ok(sent.messages.at(-2).content.endsWith('print("hello")\n'))
  assert.equal(text(r.out),'print(2)\n```\n完了')
 })
+
+test('使用量が届かなくても、本文が長ければ生成記録で上限到達を確かめて続きを生成する',async()=>{
+ let rounds=0,stats=0
+ mock(url=>{
+ if(url.includes('/models'))return json(lfmModels)
+ if(url.includes('/generation?id='))return stats++,json({data:{native_tokens_completion:8192,native_finish_reason:'stop'}})
+ rounds++
+ return stream(rounds===1?[{id:'gen-1',choices:[{delta:{content:'あ'.repeat(7000)}}]},{id:'gen-1',choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']:[{id:'gen-2',choices:[{delta:{content:'終わり'}}]},{id:'gen-2',choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',messages:[{role:'user',content:'hi'}]},freshKey())
+ assert.equal(rounds,2);assert.equal(stats,1)
+ assert.ok(text(r.out).endsWith('あ終わり'))
+ const meta=events(r.out).find(e=>e.meta)?.meta
+ assert.equal(meta.rounds,1)
+})

@@ -74,7 +74,7 @@ pre button:hover{background:#ffffff20}
 <label id=generalThinking class=setting><span>思考モード<small>対応するモデルで推論を有効にします。</small></span><input type=checkbox id=think></label>
 <label class=setting><span>Web検索を必須にする<small>選択中のモデルを追加で1回呼び出し、依頼・会話履歴・今回の添付画像・制作条件から検索語を作ります。検索語はDeepSeek公式では専用検索API、その他はTavilyに送信します。失敗・0件なら生成を中止します。DeepSeekでは検索語作成のトークン料金と検索成功1回 $0.00075 が生成料金に加わります。</small></span><input type=checkbox id=webSearch></label>
 <h4>出力</h4><label>最大出力トークン（共通）<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
-<p>モデルごとに上書きできます。「共通に従う」のモデルは上の値を使います。途中で切れやすいモデル（LFMなど）は大きめに、短く速く返したいモデルは小さめにするのがおすすめです。</p><div id=modelLimits></div>
+<p>モデルごとに「上限」と「長さ」を設定できます。「長さ」はAIに回答の文字数の目安を伝え、途中で切れずに書き終えるよう促します。「自動」はそのモデルの1回の上限から目安を決めます（例：上限8192トークンなら約10000字）。</p><div id=modelLimits></div>
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
 <div class=row><h4 id=countModels>使用中</h4><button id=reloadModels class=end>↻ 一覧を更新</button></div>
@@ -523,7 +523,7 @@ nav .chatLink[aria-pressed]:before{position:absolute;left:8px;top:50%;transform:
 .messageActions{flex-wrap:wrap}
 .messageActions svg{width:15px;height:15px}
 </style>
-<style id=v36>#modelLimits{display:grid;gap:6px;margin:6px 0 10px}#modelLimits label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0}#modelLimits label span{overflow-wrap:anywhere}#modelLimits label.now span{font-weight:600}#modelLimits select{flex:none;max-width:52%}.liveBody{display:contents}pre.open{outline:1px dashed #7a7f8c}
+<style id=v36>#modelLimits{display:grid;gap:10px;margin:6px 0 10px}.limitRow{display:grid;gap:4px;padding-bottom:8px;border-bottom:1px solid #e1d6c4}.limitRow span{overflow-wrap:anywhere;font-size:14px}.limitRow.now span{font-weight:600}.limitPair{display:grid;grid-template-columns:1fr 1fr;gap:6px}#prefs .limitPair select{margin:0;min-width:0;font-size:15px;padding:9px}.endInfo{opacity:.75;font-size:11px!important;flex-basis:100%}.liveBody{display:contents}pre.open{outline:1px dashed #7a7f8c}
 /* v35: ボタン類は横スクロールせず折り返す */
 main #tabs{flex-wrap:wrap;overflow:visible;row-gap:5px}
 main #tabs button{flex:1 1 auto}
@@ -556,4 +556,4 @@ main #tabs:after{content:'';flex:100 1 0}
 .messageActions .regen{color:#176858}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
 </style>
-<script src="/app.js?v=40"></script><script src="/computer.js?v=37"></script></html>
+<script src="/app.js?v=41"></script><script src="/computer.js?v=37"></script></html>
