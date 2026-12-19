@@ -14,6 +14,9 @@ module.exports=async(req,res)=>{
  const [service,base]=routes.get(source)
  const free=service==='openrouter'
  const deep=['deepseek-flash','deepseek-v4-pro']
+ // NVIDIA API Catalog の /models には料金・入出力形式の情報が無いため、ID から会話用でないモデルを除外する
+ const nvidiaSkip=/(embed|rerank|retriev|guard|safety|reward|moderation|parse|ocr|clip|asr|tts|whisper|parakeet|canary|riva|deplot|kosmos|flux|diffusion|sdxl|bge|grounding|detector|segment|esm2|molmim|diffdock|genmol|alphafold|openfold|proteinmpnn|evo2|maisi|vista3d|audio2face|fourcastnet|corrdiff)/i
+ const nvidiaVision=/(?:^|[\/_.-])(?:vl|vlm|vila|neva)(?:$|[\/_.-])|vision|multimodal|llama-4|gemma-[34]|cosmos-reason|kimi-k2[.]5/i
  let verified
  function allowed(id,x){
  const price=x.pricing??{}
@@ -25,6 +28,7 @@ module.exports=async(req,res)=>{
  if(!priced||id.startsWith('openrouter/')&&id!=='openrouter/free')return false
  if(id!=='openrouter/free'&&!id.endsWith(':free')&&x.is_free!==true)return false
  }
+ if(service==='nvidia')return !nvidiaSkip.test(id)
  if(!priced&&x.is_free!==true&&!(service==='orca'&&id==='orcarouter/free'))return false
  if(Array.isArray(x.endpoints)&&!x.endpoints.some(e=>typeof e==='string'&&/chat\/completions\/?$/.test(e)))return false
  if(/(?:^|[\/_.-])(embed(?:ding|dings)?|rerank(?:er)?|moderation|tts|whisper)(?:$|[\/_.:-])/i.test(id))return false
@@ -52,12 +56,23 @@ module.exports=async(req,res)=>{
  if(Array.isArray(output)&&!output.includes('text')||Array.isArray(input)&&!input.includes('text'))return null
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
  const rate='無料'
- const image=Array.isArray(input)?input.includes('image'):['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
+ const image=Array.isArray(input)?input.includes('image'):service==='nvidia'&&nvidiaVision.test(id)?true:['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
  return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):null}
  }).filter(Boolean)
  if(req.body.catalog)return res.json({models})
  verified=models.find(m=>m.id===model)
- if(check&&service==='nvidia')return res.json({ok:!!req.headers.authorization,listing:true})
+ if(check&&service==='nvidia'){
+ if(!req.headers.authorization)return res.status(401).end()
+ const target=verified||models.find(m=>/nemotron|llama|qwen|gemma|mistral|deepseek|phi/i.test(m.id))||models[0]
+ if(!target)return res.json({ok:true,listing:true,count:0,inference:false})
+ try{
+ const probe={model:target.id,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}
+ const p=await fetch(base+'/chat/completions',{redirect:'error',method:'POST',headers:{Authorization:req.headers.authorization,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(probe),signal:AbortSignal.timeout(40000)})
+ if([401,403].includes(p.status))return res.status(p.status).end()
+ const answer=p.ok?await p.json().catch(()=>null):null
+ return res.json({ok:true,listing:true,count:models.length,inference:!!answer?.choices?.length,model:target.id,status:p.status})
+ }catch{return res.json({ok:true,listing:true,count:models.length,inference:false,model:target.id})}
+ }
  if(!verified)return res.status(422).end()
  }catch{return res.status(502).end()}
  }
