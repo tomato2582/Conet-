@@ -1,0 +1,525 @@
+<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no"><meta name=theme-color content="#faf6ed"><title>Conet | AIチャット</title>
+<link rel=manifest href=/manifest.webmanifest><link rel=apple-touch-icon href=/conet-192.png><link rel=icon href=/conet-192.png>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e3034;background:#fbfcfa;font:15px system-ui,sans-serif;display:flex;height:100dvh}button,select,input,textarea{font:inherit;color:inherit;outline-color:#299580}button,select{cursor:pointer;border:none;background:none;border-radius:13px;padding:10px;display:flex;align-items:center;gap:10px;font-size:14px}button:hover,select:hover{background:#e6efeb}svg{width:20px;height:20px;flex:none}aside,main{display:flex;flex-direction:column}aside{width:252px;background:#f0f5f1;padding:20px 15px;border-right:1px solid #e3ebe7}header,.row{display:flex;align-items:center;gap:8px}header{padding:14px 22px}.end{margin-left:auto}b{font:bold 24px Arial;letter-spacing:-1px}img{border-radius:29%}.green,.green:hover{background:#147968;color:white;justify-content:center;padding:13px}aside>.green{margin:27px 0}small,footer,p{color:#667775}small{margin:8px}nav,article{overflow:auto;flex:1}nav button:first-child{flex:1;overflow:hidden;white-space:nowrap;display:block;text-overflow:ellipsis;text-align:left}main{flex:1;min-width:0}#home{text-align:center;margin:auto;width:100%;padding:12px 0 30px}h1{font-size:clamp(23px,4vw,32px);letter-spacing:-1px;margin:16px 0 8px}#home p{margin:0 0 30px;font-size:14px}#ideas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}#ideas button,select{background:white;border:1px solid #dee6e2;border-radius:24px;padding:11px 16px}#ideas button:hover{border-color:#279881}#wrap{display:flex;flex-direction:column;overflow:auto;flex:1}section,#feed{width:min(740px,94%);margin:0 auto}section{padding-top:10px}#box{border:1px solid #d6e3de;background:white;border-radius:26px;padding:15px;box-shadow:0 8px 30px #204d4010}#box:focus-within{border-color:#69ac9f}textarea{resize:none;width:100%;border:none;outline:none;padding:5px;font-size:16px;max-height:25dvh}footer{text-align:center;font-size:11px;padding:13px 0 18px}#send{border-radius:50%}dialog{border:none;border-radius:24px;padding:26px;width:min(420px,94%);color:inherit}dialog::backdrop{background:#142b3055}input,dialog select{width:100%;border:1px solid #ccdcd6;padding:12px;border-radius:12px;margin:8px 0 18px;font-size:16px}a,#setup{color:#157869}dialog p{font-size:13px;line-height:1.7}.user,.assistant{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:20px 0}.user{background:#e0f3eb;padding:10px 17px;border-radius:20px 20px 4px;width:fit-content;max-width:85%;margin-left:auto}.assistant:before{content:"Conet";display:block;background:url(/conet-192.png) no-repeat left center/29px;padding-left:38px;line-height:33px;font-weight:bold;margin-bottom:9px}#notice{color:#af5032;text-align:center;font-size:13px}body.fold aside,[hidden]{display:none!important}
+@media(max-width:760px){aside{position:absolute;inset:0 auto 0 0;z-index:3;box-shadow:0 0 0 100vw #19333145}header{padding:10px;gap:2px}select,#ideas button{font-size:12px;padding:9px}#ideas{display:grid;grid-template-columns:auto auto}#home img{width:92px}#setup{font-size:12px}#home p{margin-bottom:20px}footer{padding-bottom:12px}}
+</style>
+<body><aside><div class=row><img src=/conet-192.png width=38><b>Conet</b><button class=end data-i=panel onclick="toggle()" aria-label=閉じる></button></div><button class=green data-i=plus onclick="openChat()">新しいチャット</button><div class=row><strong>チャット履歴</strong><button class=end id=chooseChats>選択</button></div>
+<input type=search id=historyQuery placeholder="会話名・本文を検索" aria-label="会話名と本文を検索">
+<div id=batch hidden><div class=row><button id=pickAll>全選択</button><small id=pickedCount aria-live=polite></small></div>
+<div class=row><button id=batchPin>固定</button><button id=exportChats>書き出す</button><button id=eraseChats>削除</button></div></div>
+<nav aria-label="チャット履歴"></nav><button id=openAppPrefs data-i=gear>設定</button></aside>
+<dialog id=chatOptions aria-labelledby=optionsHeading>
+<div class=row><h3 id=optionsHeading>会話の操作</h3><button class=end onclick="chatOptions.close()" autofocus>閉じる</button></div>
+<p id=optionTitle></p>
+<form id=renameForm><label for=chatName>会話名</label><div class=row><input id=chatName autocomplete=off maxlength=120><button class=green>保存</button></div><small>空欄で保存すると最初のメッセージを使います。</small></form>
+<button id=optionPin>ピン留めする</button>
+<button id=undoChange>直前の編集を取り消す</button>
+<button id=deleteOne>この会話を削除</button>
+</dialog>
+<dialog id=appPrefs aria-label="Conetの設定">
+<div class=row><b>Conet の設定</b><button class=end onclick="appPrefs.close()">完了</button></div>
+<div class="row scaleTitle"><strong>会話本文</strong><output for="chatScale" id="chatValue"></output><button id="chatReset" class=end aria-label="会話本文を標準に戻す">標準に戻す</button></div>
+<div class="row scaleRow"><button id="chatLess" aria-label="会話本文を縮小">−</button><input id="chatScale" type=range min=75 max=130 step=5 value=100 aria-label="会話本文の縮尺"><button id="chatMore" aria-label="会話本文を拡大">＋</button></div>
+<div class="row scaleTitle"><strong>上下のタブ・入力欄</strong><output for="toolsScale" id="toolsValue"></output><button id="toolsReset" class=end aria-label="上下のタブ・入力欄を標準に戻す">標準に戻す</button></div>
+<div class="row scaleRow"><button id="toolsLess" aria-label="上下のタブ・入力欄を縮小">−</button><input id="toolsScale" type=range min=75 max=130 step=5 value=100 aria-label="上下のタブ・入力欄の縮尺"><button id="toolsMore" aria-label="上下のタブ・入力欄を拡大">＋</button></div>
+<label class=setting><span>制作ツールを表示<small>人数・完全ランダムなどを表示します。隠しても指定は有効です。</small></span><input type=checkbox id=showTools></label>
+<label class=setting><span>バックグラウンド生成<small>どちらの設定でも回答を順次表示します。オンでは画面を閉じた後も生成を続け、再度開くと完了した回答を取得します。</small></span><input type=checkbox id=background></label><p>変更はこのブラウザに自動保存されます。</p></dialog>
+<main><header><button data-i=panel onclick="toggle()" aria-label=履歴></button><button id=model aria-haspopup=dialog aria-controls=modelMenu aria-expanded=false>モデルを追加</button><button class=end id=foldTools data-i=sliders aria-label=制作ツールの表示切替 title=制作ツールの表示切替></button><button data-i=plus aria-label=新しいチャット onclick="openChat()"></button></header>
+<div id=tabs role=group aria-label="チャット設定"><button data-i=key>API接続</button><button data-i=pen>カスタム指示</button><button data-i=talk>話し方</button><button data-i=book>参考プロンプト</button><button data-i=sliders>制作設定</button><button data-i=layers>モデル選択</button><button data-i=plus>ボタン作成</button><button data-i=tag>ワードバンク</button></div>
+<div id=wrap><div id=home><img src=/conet-512.png width=122 alt="Conet パンダ"><h1>今日は何を話そう？</h1><p>ちょっとした疑問も、ひらめきも、Conetと一緒に。</p><div id=ideas><button data-i=bulb style="--c:#da932b">アイデア出し</button><button data-i=pen style="--c:#8e74ce">文章を書く</button><button data-i=book style="--c:#309887">学習サポート</button><button data-i=code style="--c:#de7867">コードを書く</button></div></div><div id=feed></div></div>
+<section><div id=composerControls><div id=editing hidden><span>編集中 ・ 送信すると、この発言以降を同じ会話で書き直します。履歴の「…」から直前の編集を取り消せます。</span><button onclick="cancelEdit()">キャンセル</button></div><small id=searchNote hidden><span id=searchRoute></span> <button onclick="settings(4)">変更</button></small><div id=notice role=status></div><div id=toolShelf><div id=ruleBar role=group aria-label="追加ルール"></div><div id=quantities>
+<div class=stepper role=group aria-label="人数（女の子のみ）"><label for=girls>人数<small>女の子のみ</small></label><button type=button aria-label="女の子を減らす">−</button><input id=girls type=text inputmode=numeric placeholder="無設定" aria-label="女の子の人数" autocomplete=off><button type=button aria-label="女の子を増やす">＋</button></div>
+<div class=stepper role=group aria-label="プロンプト数"><label for=prompts>プロンプト数</label><button type=button aria-label="プロンプト数を減らす">−</button><input id=prompts type=text inputmode=numeric placeholder="無設定" aria-label="プロンプト数" autocomplete=off><button type=button aria-label="プロンプト数を増やす">＋</button></div>
+</div>
+<div id=randomBar><button id=roll class=green title="ワードバンクから抽選して送信">完全ランダム</button><button id=rollPrefs data-i=gear aria-label="完全ランダムの設定"></button><div id=elementCount></div><button id=resetPrompt type=button title="人数・プロンプト数・固定・ボタンを解除し、要素数を6に戻す">リセット</button></div>
+</div></div>
+<div id=pinStrip hidden><button id=pinBadge title="固定要素を編集"></button><div id=pinChips aria-label="固定中の要素" role=list></div><button id=expandPins aria-controls=pinChips aria-expanded=false>一覧</button></div>
+<div id=box><div id=preview hidden><img id=thumb width=72 alt="添付画像"><button onclick="clearPhoto()">画像を外す</button></div><textarea id=q enterkeyhint=enter rows=1 placeholder="Conet にメッセージを送る"></textarea><div class=row><input hidden type=file accept="image/*" id=picker><button id=attach title="画像を添付" onclick="picker.click()" aria-label="画像を添付"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><rect x="2" y="3" width="20" height="18" rx="4"/><circle cx="8" cy="9" r="2"/><path d="M3 18l6-5 3 3 5-6 5 6"/></svg></button><button class="green end" id=send aria-label=送信></button></div></div><footer>AIの回答には誤りが含まれる場合があります。</footer></section></main>
+<style>
+#prefs{width:min(680px,96%);padding:20px;max-height:91dvh}
+#tabs{display:flex;flex-wrap:wrap;gap:3px;background:#eff5f2;border-radius:14px;padding:5px;margin:16px 0}
+#tabs button{padding:9px;font-size:13px;flex:auto;justify-content:center}
+#tabs .active{background:white;color:#157869;box-shadow:0 1px 4px #1222;font-weight:bold}
+#prefs textarea{border:1px solid #ccdcd6;border-radius:12px;padding:12px;max-height:38dvh;resize:vertical;margin:9px 0}
+#prefs input{margin:5px 0}
+#prefs input[type=checkbox]{width:18px;height:18px;accent-color:#147968;vertical-align:middle}
+#prefs a{font-size:13px}#prefs h4{margin:18px 0 5px}
+#prefs .row button{white-space:nowrap;color:#147968}
+#prefs .row input{min-width:0}
+#prefs article{padding:12px;border:1px solid #dbe7e2;border-radius:16px;margin:10px 0}
+#save{width:100%;margin-top:18px;position:sticky;bottom:0}
+#prefs summary{font-size:14px}pre{background:#18292d;color:#effaf8;border-radius:14px;padding:12px 16px;white-space:pre-wrap;word-break:break-word;font-size:14px}
+pre .row{color:#a8dace;border-bottom:1px solid #ffffff24;margin-bottom:10px}
+pre button:hover{background:#ffffff20}
+.user button{font-size:12px;color:#37685c;margin-left:auto;padding:4px}
+.assistant small{display:block;margin:10px 0}
+#editing{font-size:13px;color:#147968}
+</style>
+<dialog id=prefs aria-labelledby=paneTitle><div class=row><b id=paneTitle>設定</b><button class=end onclick="prefs.close()">閉じる</button></div>
+<div id=panes>
+<div><p>上から順に同じサービス内で切り替えます。キーはこのブラウザに暗号化して保存します。共有端末では使用後にキーを削除してください。接続確認では認証と、DeepSeekの場合は残高の有無を調べます。</p>
+<h4>OpenRouter</h4><div id=orList></div><div class=row><button onclick="addKey('orKey')">＋ キー追加</button><a href=https://openrouter.ai/settings/keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<h4>NVIDIA</h4><div id=nvList></div><div class=row><button onclick="addKey('nvKey')">＋ キー追加</button><a href=https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<h4>OrcaRouter</h4><div id=ocList></div><div class=row><button onclick="addKey('ocKey')">＋ キー追加</button><a href=https://www.orcarouter.ai/ja/models/orcarouter/free target=_blank rel=noreferrer>公式サイト ↗</a></div>
+<p>NVIDIAは一覧取得のみ、OrcaRouterは無料ルーターで短い応答を確認します。各自のキーを登録してください。履歴と設定はこのブラウザ内で共通です。</p>
+<h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<h4>Tavily ・ 外部Web検索</h4><div class=row><input type=password id=tavKey autocomplete=off placeholder="Tavily APIキー"><button id=testSearch>接続確認</button></div><small id=tavStatus role=status></small><a href="https://app.tavily.com/" target=_blank rel=noreferrer>キー取得 ↗</a>
+<p>回答と検索語の作成時に、会話・カスタム指示・話し方・ボタン・ワードバンク・参考プロンプトをVercel経由で選択中のAIに送ります。オフの項目も全文を送信します。履歴と指示はこのブラウザに保存します。</p></div>
+<div><h4>共通のカスタム指示</h4><p>ボタンや話し方などの指定と重なった場合は、この指示を優先します。毎回、回答用の指示の冒頭と依頼の末尾に全文を送ります。検索時の題材選びにも反映します。</p><textarea id=rules rows=9 placeholder="例：英語タグを重要な順に並べ、コピー用のコードブロックで出力してください。"></textarea></div>
+<div><h4>カスタム指示 ／ 話し方</h4><textarea id=tone rows=8 placeholder="例：解説は明るく簡潔な日本語で。プロンプト本体には口調を反映しない。"></textarea></div>
+<div><h4>参考プロンプト</h4><p>タイトル・本文・使用状態を全件送信します。「使用する」にチェックした例だけを参考にするようAIに伝えます。</p><div id=refsList></div><button onclick="addRef()">＋ 参考プロンプトを追加</button></div>
+<div><button class=jump onclick="tab(5)">モデル選択　→</button>
+<label id=dsThinking hidden>思考レベル（DeepSeek公式）<select id=dsEffort><option value=off>OFF</option><option value=low>低</option><option value=high>高（標準）</option><option value=max>最大</option></select></label>
+<label id=generalThinking class=setting><span>思考モード<small>対応するモデルで推論を有効にします。</small></span><input type=checkbox id=think></label>
+<label class=setting><span>Web検索を必須にする<small>選択中のモデルを追加で1回呼び出し、依頼・会話履歴・今回の添付画像・制作条件から検索語を作ります。検索語はDeepSeek公式では専用検索API、その他はTavilyに送信します。失敗・0件なら生成を中止します。DeepSeekでは検索語作成のトークン料金と検索成功1回 $0.00075 が生成料金に加わります。</small></span><input type=checkbox id=webSearch></label>
+<h4>出力</h4><label>最大出力トークン<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option></select></label>
+<p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
+<div>
+<div class=row><h4 id=countModels>使用中</h4><button id=reloadModels class=end>↻ 一覧を更新</button></div>
+<div id=picked></div>
+<div id=services></div>
+<input type=search id=findModel placeholder="モデル名・IDで絞り込み" aria-label="モデルを検索">
+<div id=loadInfo role=status></div>
+<small>総合性能の目安順 · 公開評価のないモデルと自動選択は末尾に表示</small><div id=results></div>
+<p>＋で追加、−で解除して保存。DeepSeek公式のFlash・V4 Proのみ有料です。ほかのサービスは無料モデルのみ表示します。送信時にも再確認します。料金情報のないモデルは表示されない場合があります。無料枠には利用制限があります。</p>
+</div>
+<div>
+<p>見た目には文字・記号・絵文字を、概要には会話に加えるルールを書きます。保存後、入力欄の上で複数選べます。もう一度押すと解除できます。</p><p>会話の送信時には毎回、未選択を含む全ボタンの名前・説明・選択状態をAIに送ります。追加ルールとして使うのは選択中のボタンだけです。</p>
+<div id=ruleEditor></div>
+<button id=newRule class=jump>＋ ボタンを作成</button>
+</div>
+<div>
+<div id=bankHead><div class=row><strong id=bankTotal></strong><button id=switchBank>一括入力</button><button id=exportBank>書き出す ↓</button></div>
+<div id=tagTools><input type=search id=tagQuery aria-label="タグや説明を検索" placeholder="タグや説明を検索"><select id=tagCategory aria-label="分類"></select><button id=addCard>＋ 追加</button></div>
+<button id=undoCard hidden>最後の削除を戻す</button></div>
+<div id=wordPanel><small>オフの項目もAIに送信します。使用対象はオンの項目だけです。</small><div id=tagCards></div></div>
+<div id=bulkPanel hidden>
+<p>日本語のタグは発想のヒントとして使い、絵に描ける具体的な特徴に変えるようAIに伝えます。オフを含む全件をAIに送り、有効な項目だけを使うように伝えます。</p>
+<div id=bankActions><button id=editBank>一覧を編集</button><button id=importBank>ファイルを開く</button><input hidden type=file id=bankFile accept=".txt,.md,text/plain,text/markdown"></div>
+<div id=bankMode><label><input type=radio name=operation id=mergeBank checked> まとめて追加</label><label><input type=radio name=operation id=replaceBank> すべて置き換え</label></div>
+<small id=modeHint></small>
+<textarea id=bankText rows=7 spellcheck=false aria-label="ワードバンクの一括入力" placeholder="# 髪型
+blunt bangs | 髪型。ぱっつん | 高
+ | 髪型。毛先だけ明るい | 普通
+low twintails | 髪型。ローツイン
+off drill hair | 髪型。ドリル | 低"></textarea>
+<div id=bankPreview role=status></div>
+<details><summary>書き方と優先度</summary><p>1行に1件、タグ | 説明 | 優先度 の順で記入します。空行は無視します。# の見出しは説明が空の行に適用します。説明の最初の「。」までが分類です。</p><p>優先度は高・普通・低（3・2・1）。省略時は普通。高は優先、低は依頼に合うときだけ使います。完全ランダムでは高が選ばれやすくなります。</p><p>行頭の off で無効にします。タグが空なら説明に合うタグをAIが選びます。同じタグ、またはタグなしで同じ説明の行は最後の内容を使います。</p></details></div>
+</div>
+</div><div id=warn></div><button class=green id=save>保存する</button></dialog>
+<style>#model{max-width:min(48vw,260px);min-width:0}.bg{display:block;color:#47665f;font-size:13px;padding:9px}.bg input{width:auto;accent-color:#147968;margin:0}#preview{display:flex;align-items:center}.photo{display:block;max-width:min(230px,100%);max-height:220px;object-fit:contain;cursor:zoom-in}#thumb{max-height:88px;object-fit:contain}#attach:disabled{opacity:.35}#full{max-width:90vw;max-height:82dvh}#viewer{width:auto;padding:8px}footer{padding-top:0}</style>
+<dialog id=viewer onclick="viewer.close()"><img id=full alt="画像を拡大"></dialog>
+<style>
+#prefs[open]{display:flex;flex-direction:column;width:min(760px,96%);max-height:92dvh;overflow:hidden}
+#panes{overflow:auto;min-height:0;overscroll-behavior:contain;padding:0 6px 4px}
+#tabs,#services{display:grid;grid-template-columns:repeat(6,1fr)}
+#services{grid-template-columns:repeat(4,1fr);gap:4px;margin-top:14px}
+#services button,.jump{justify-content:center;background:#edf4f1;color:#176858}
+#services .chosen{background:#147968;color:white}
+#save{margin-top:9px;flex:none}#warn{color:#a44130}
+.setting,.modelRow{display:flex;align-items:center;gap:12px;padding:13px 4px;border-bottom:1px solid #e1eae7}
+.setting span,.modelRow span{flex:1;overflow-wrap:anywhere;font-weight:600}
+#prefs small{display:block;margin:4px 0 0;font-weight:400;line-height:1.5}
+#prefs .setting input{appearance:none;width:46px;height:27px;flex:none;background:#c5d4ce;border:0;border-radius:20px;padding:3px;cursor:pointer}
+.setting input:before{display:block;content:'';width:21px;height:21px;border-radius:50%;background:white}
+#prefs .setting input:checked{background:#147968}.setting input:checked:before{transform:translateX(19px)}
+.modelRow button{font-size:20px;background:#e4f5ef;color:#106956;justify-content:center;min-width:42px;height:42px}
+.modelRow button.minus{background:#fff0ec;color:#ab4333}
+#loadInfo{font-size:13px;color:#48645d;margin:9px 0}
+#picked{max-height:150px;overflow:auto}#picked button{padding:6px 11px;background:#e8f4ef;display:inline-block;margin:3px;overflow-wrap:anywhere;text-align:left}
+#model{max-width:min(52vw,440px);text-overflow:ellipsis}
+#manage{color:#157969;font-size:19px}
+#prefs button:disabled{opacity:.5}
+#searchNote:not([hidden]){display:flex;align-items:center}
+@media(max-width:660px){#prefs{padding:13px}#tabs{grid-template-columns:repeat(3,1fr);margin:10px 0}#tabs button,#services button{padding:9px 2px;font-size:12px}#services{grid-template-columns:1fr 1fr}#model{flex:1;max-width:50vw}#manage{padding:5px}}
+</style><style>
+html,body{width:100%;max-width:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html,body,body *{touch-action:pan-x pan-y}
+body{height:100dvh}
+input,textarea,select,#prefs input,#prefs select,#prefs textarea{font-size:16px}
+main,header,#wrap,#panes{min-width:0}
+#model{border:1px solid #d9e5e0;background:white;padding:7px 13px;text-align:left;gap:12px;justify-content:space-between;max-width:min(51vw,390px)}
+#model span{min-width:0;display:grid;gap:2px}
+#model small,#model strong{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+#model small{font-size:11px;color:#147968;font-weight:600}
+#model strong{font-size:15px;font-weight:600}
+#model:after{content:'';width:7px;height:7px;border:solid #52716b;border-width:0 1.7px 1.7px 0;transform:rotate(45deg);flex:none;margin:0 3px 4px}
+#modelMenu{position:fixed;inset:auto;margin:0;padding:0;width:min(375px,calc(100vw - 16px));max-height:min(76dvh,680px);border:1px solid #d7dfd9;background:#fffefa;border-radius:23px;box-shadow:0 15px 50px #172d2830;overflow:hidden}
+#modelMenu[open]{display:flex;flex-direction:column}
+#modelMenu::backdrop{background:#192a2814}
+#menuList{overflow:auto;overscroll-behavior:contain;padding:4px 10px}
+#menuList>div{padding:9px 0}
+#menuList>div+div{border-top:1px solid #deded6}
+#menuList h3{font-size:13px;color:#636f68;margin:6px 0 6px 36px}
+#menuList button{display:block;position:relative;min-height:45px;width:100%;text-align:left;padding:9px 12px 9px 36px;overflow-wrap:anywhere;font-size:16px;line-height:1.35}
+#menuList button[aria-pressed=true]{background:#e6f5ef;color:#105e52;font-weight:600}
+#menuList button[aria-pressed=true]:before{content:'✓';position:absolute;left:11px}
+#modelMenu>button{border-radius:0;padding:14px 20px;border-top:1px solid #deded6;color:#147968;font-weight:600;justify-content:center;flex:none}
+@media(max-width:520px){#model{padding:6px 8px;gap:5px}#model strong{font-size:13px}#model small{font-size:10px}header button{padding:8px}#modelMenu{max-height:80dvh}}
+</style>
+<dialog id=modelMenu aria-label="API別のモデル選択"><div id=menuList></div><button onclick="modelMenu.close();settings(5)">＋ モデルを追加・管理</button></dialog>
+<style>
+main{container-type:inline-size}
+header{padding:12px 20px 5px}
+#model{flex:1;max-width:650px;background:white;min-height:46px}
+#tabs{display:grid;grid-template-columns:repeat(6,max-content);gap:7px;margin:0;padding:7px 20px 12px;background:transparent;border-radius:0;border-bottom:1px solid #e6ece7;overflow:auto;flex-shrink:0}
+#tabs button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:42px;font-size:14px;color:#283e3a;background:#f1f6f2;border:1px solid #d8e5dd;padding:9px 13px;border-radius:12px;white-space:nowrap}
+#tabs svg{width:18px;height:18px;color:#167361}
+#tabs button:hover,#tabs button.active{color:#0b5749;background:#dbf2e8;border-color:#8fcdb9}
+#prefs>.row:first-child{border-bottom:1px solid #e1eae4;padding-bottom:9px;margin-bottom:10px}
+#paneTitle{font:600 19px system-ui;letter-spacing:0}
+#quantities{display:flex;align-items:center;gap:9px;margin:0 0 9px;flex-wrap:wrap}
+.stepper{border:1px solid #d6e3de;border-radius:14px;display:flex;align-items:center;gap:2px;background:#f3f7f4;padding:2px 3px 2px 13px}
+.stepper label{font-size:14px;color:#415852;line-height:1.2;margin-right:6px}
+.stepper small{display:block;font-size:10px;margin:2px 0 0}
+.stepper input{border:0;padding:0;margin:0;width:66px;background:transparent;text-align:center;color:#144d41;font:600 16px system-ui;min-height:40px}
+.stepper input::placeholder{font-size:14px;color:#657670;font-weight:400;opacity:1}
+.stepper button{height:40px;width:40px;justify-content:center;padding:0;font-size:21px;color:#146f5e;border-radius:11px}
+.stepper button:disabled{opacity:.32;cursor:default}
+.stepper:focus-within,.stepper.specified{border-color:#83bda9;background:#e9f7f0}
+.stepper button:active{background:#cdeadd}
+.specBadge{display:block;color:#346a5b;font-size:12px;margin:0 0 4px}
+@container (max-width:820px){
+ #tabs{grid-template-columns:repeat(6,1fr);gap:5px;padding:6px 12px 10px}
+ #tabs button{padding:7px 4px;font-size:13px;gap:4px}
+ #tabs svg{width:16px;height:16px}
+}
+@container (max-width:650px){
+ header{padding:7px 10px 3px}
+ #tabs{grid-template-columns:repeat(3,1fr);padding:4px 10px 8px}
+ #tabs button{min-height:36px;font-size:12px;padding:5px 2px}
+ #model{max-width:none}
+}
+@container (max-width:485px){
+ #quantities{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+ .stepper{display:grid;grid-template-columns:1fr minmax(48px,1.4fr) 1fr;gap:0;padding:5px 3px 1px}
+ .stepper label{grid-column:1/-1;font-size:12px;text-align:center;margin:0}
+ .stepper small{display:inline;margin-left:4px}
+ .stepper input,.stepper button{width:100%;min-width:0;min-height:36px;height:36px}
+ .stepper input::placeholder{font-size:13px}
+ #box{padding:10px 12px}
+}
+section{max-height:56dvh;overflow:auto;flex-shrink:0}
+@media(max-height:550px){#tabs{display:flex;flex-wrap:nowrap;padding:3px 10px}#tabs button{min-height:34px;padding:4px 9px}header{padding-block:3px}footer{display:none}section{max-height:52dvh}}
+</style>
+<style>
+#tabs{grid-template-columns:repeat(8,max-content);gap:6px}
+#tabs button{padding:9px 10px;font-size:13px}
+#ruleBar,#bankActions,#bankMode,#bankSummary{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:10px}
+#ruleBar:empty,#bankSummary:empty{display:none}
+#ruleBar button,#bankActions button,#bankMode label,#bankSummary span{border:1px solid #d6e3de;border-radius:12px;background:#f4f8f5;padding:9px 14px;min-height:40px;overflow-wrap:anywhere;max-width:100%}
+#ruleBar button[aria-pressed=true]{background:#126f60;color:white;border-color:#126f60;box-shadow:0 2px 6px #10342920}
+#ruleBar button[aria-pressed=true]:before{content:"✓"}
+#ruleEditor article{background:#fbfcfb}
+#ruleEditor label{display:block;font-size:13px;color:#365c50}
+#ruleEditor .row label{flex:1;min-width:0}
+#ruleEditor input{width:100%}
+#bankMode label{cursor:pointer;flex:auto;text-align:center;font-size:14px}
+#bankMode label:has(:checked){border-color:#5dad9d;background:#e1f4ec;color:#105849}
+#bankMode input{width:auto;accent-color:#147968;vertical-align:middle}
+#bankSummary{max-height:100px;overflow:auto}
+#bankSummary span{font-size:12px;padding:4px 8px;min-height:auto}
+#bankText{font-family:ui-monospace,monospace;line-height:1.6}
+#bankPreview{font-size:13px;color:#146555;padding-bottom:12px}
+#bankPreview.bad,#modeHint.bad{color:#a64021}
+#prefs summary{cursor:pointer;color:#176858}
+@container (max-width:1020px){#tabs{grid-template-columns:repeat(4,1fr)}#tabs button{min-height:37px;padding:6px 4px}}
+@container (max-width:475px){#tabs{gap:4px;padding-inline:7px}#tabs button{gap:2px;font-size:11px;min-height:34px;padding:4px 0}#tabs svg{display:none}#ruleBar button{padding:7px 12px}}
+@media(max-height:550px){#tabs{display:flex;flex-wrap:nowrap}#tabs button{padding:4px 9px}}
+</style>
+<dialog id=randomPanel aria-labelledby=randomTitle>
+<div class=row><b id=randomTitle>完全ランダム</b><button class=end aria-label=閉じる onclick="randomPanel.close()">✕</button></div>
+<div class="row randomTabs"><button id=groupTab>項目選択</button><button id=pinTab>固定</button><button id=linkCount>プロンプト数と連動</button></div>
+<small id=linkHelp></small>
+<div id=randomScroll>
+<div id=groupView>
+<p>要素数は女の子1人あたりの目安です。オフの分類は抽選しません。最低数と固定を優先し、最大数と候補数の範囲で選びます。「必ず」は最低1つ選びます。</p>
+<div id=categoryCards></div></div>
+<div id=pinView hidden>
+<p>固定した要素は通常送信でも毎回必須です。複数案では各案にすべて入ります。★は再抽選しても残ります。固定は分類のオフや上限より優先されます。</p>
+<div class="row wrapLine"><div id=pinAmount class=counter></div><button id=shufflePins class=green>固定完全ランダム</button><button id=unpinAll>固定を解除</button></div>
+<small id=pinStatus role=status></small>
+<div class=row><input id=setTitle placeholder="セットの名前" aria-label="セットの名前"><button id=saveSet>登録</button></div>
+<div id=pinSets></div>
+<input id=filterTags type=search placeholder="タグや説明を検索" aria-label="タグや説明を検索">
+<div id=pinFilters></div><div id=pinList></div>
+</div>
+</div>
+<div id=randomError role=status></div><button id=applyRandom class=green>保存する</button>
+</dialog>
+<style>
+#randomBar,.wrapLine,#pinFilters,.randomTabs{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+#randomBar{margin-bottom:9px}
+#roll,#randomPanel .green{padding:11px 15px}
+#roll:disabled{opacity:.45}
+#rollPrefs,#pinBadge,.counter,.randomTabs button,.freq button,#pinFilters button,#unpinAll,#saveSet{background:#f2f7f3;border:1px solid #d6e4df;border-radius:13px}
+.counter{display:inline-flex;align-items:center;padding:0 4px 0 10px;gap:2px;font-size:13px;color:#49605c}
+.counter button{justify-content:center;padding:5px;min-height:38px;width:33px;font-size:18px}
+.counter output{text-align:center;min-width:23px;font-size:16px;color:#153c32}
+.counter button:disabled{opacity:.3}
+#randomPanel[open]{display:flex;flex-direction:column;width:min(720px,96vw);padding:18px;max-height:92dvh;overflow:hidden;gap:10px}
+#randomTitle{font:600 20px system-ui;letter-spacing:0}
+#randomScroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 4px}
+#randomPanel small{display:block;margin:3px 0;line-height:1.55}
+#randomPanel [aria-pressed=true],#pinBadge{background:#1b473e;color:white}
+#randomPanel article{background:#f6f9f7;border:1px solid #dce7e1;padding:14px;border-radius:16px;margin-bottom:10px;overflow-wrap:anywhere}
+#randomPanel article .wrapLine{margin-top:8px}
+#randomPanel .row>strong{min-width:0;overflow-wrap:anywhere}
+#randomPanel .row>button{flex-shrink:0}
+#randomPanel input{min-width:0;margin:7px 0}
+#pinList .row{border-bottom:1px solid #e0ebe6;padding:5px 0}
+#pinList .row button:first-child{display:block;flex:1;text-align:left;min-width:0;overflow-wrap:anywhere}
+#pinList [aria-pressed=true] small{color:#e8f6ee}
+#pinList .star{font-size:22px;color:#b07409}
+#pinFilters button,.freq button{padding:7px 12px}
+#pinFilters{max-height:105px;overflow:auto;padding:4px 0}
+#randomError{color:#a44130}
+.drawDetails{white-space:pre-wrap;line-height:1.6;font-size:13px;cursor:pointer;margin-top:7px}
+@container(max-width:485px){#randomBar{gap:4px}#roll{padding:10px;font-size:13px}#rollPrefs{padding:9px}#randomBar .counter{padding-left:6px}#randomBar .counter button{width:28px}}
+@media(max-width:500px){#randomPanel[open]{padding:12px;gap:6px}#randomPanel article{padding:9px}.randomTabs button,.freq button{padding:8px;font-size:12px}#randomPanel .counter button{width:28px}}
+</style>
+<style>
+.progressLine{display:flex;align-items:center;gap:10px;color:#126a5b;font-size:13px;font-weight:550;font-variant-numeric:tabular-nums;margin:12px 0;line-height:1.6}
+.progressLine:before{content:"";width:13px;height:13px;border:2px solid #c4e3db;border-top-color:#167863;border-radius:50%;animation:streamSpin 1s linear infinite}
+@keyframes streamSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.progressLine:before{animation:none}}
+</style><style>
+:root{--cream:#faf6ed;--paper:#fffcf6;--sand:#f3ebdc;--edge:#d9cebc;--ink:#29241f;--muted:#665e53;--accent:#aa412b}
+html,body,dialog,#modelMenu{background:var(--cream);color:var(--ink)}
+body{font-size:16px}
+aside{background:#f2ebde;border-color:var(--edge)}
+button,select,dialog p,#prefs summary,#prefs a{font-size:15px}
+small,footer,p,#prefs small,.bg,.stepper label,.counter,#loadInfo{color:var(--muted)}
+footer{font-size:13px}
+button:hover,select:hover{background:#ebdfca}
+#tabs{border-color:#e4d9c8}
+#tabs button,#ideas button,#ruleBar button,.stepper,.counter,#rollPrefs,#model,#bankActions button,#bankMode label,#services button,.jump,#pinFilters button,.freq button,.randomTabs button,#unpinAll,#saveSet,#prefs article,#randomPanel article,#bankSummary span{background:var(--sand);color:var(--ink);border-color:var(--edge)}
+#tabs button:hover,#tabs button.active,#ideas button:hover,.stepper:focus-within,.stepper.specified{background:#efe1c9;color:#31281c;border-color:#c4aa83}
+#tabs svg,#model small,#setup,#prefs .row button,#modelMenu>button,#menuList h3,.counter button,.stepper button,.stepper input{color:#674a38}
+#tabs button{font-size:14px}
+#model strong,#q,#prefs textarea,#prefs input,#prefs select{font-size:17px}
+#model small,.stepper small{font-size:12px}
+#box,input,textarea,select,#prefs .setting{border-color:var(--edge)}
+#box{background:var(--paper);box-shadow:0 5px 18px #7955250d}
+input,textarea,select{background:var(--paper)}
+#q,.stepper input{background:transparent}
+#box:focus-within{border-color:#b78c60}
+.green,.green:hover,#prefs .setting input:checked{background:var(--accent);color:white}
+#roll,#ruleBar button[aria-pressed=true],#randomPanel [aria-pressed=true],#services button.chosen,#pinBadge{background:#29241f;color:white;border-color:#29241f}
+#menuList button[aria-pressed=true],#picked button{background:#efdecb;color:#65301d}
+#home p,.bg,#prefs small,.progressLine{font-size:14px}
+#feed,.user{font-size:16px}
+.user{background:#efe4d0}
+.assistant{font-size:17px;font-weight:500;line-height:1.85;color:#251f1a}
+.assistant pre{font-size:15px;font-weight:500;background:#241f1b;color:#fff8eb;line-height:1.75}
+.assistant small,.specBadge{font-size:14px}
+#prefs.bankDrawer[open]{inset:0 0 0 auto;margin:0;width:min(456px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;padding:14px 18px max(14px,env(safe-area-inset-bottom));border-radius:20px 0 0 20px;box-shadow:-8px 0 32px #3229121a}
+#prefs.bankDrawer::backdrop{background:#21191070}
+#prefs.bankDrawer #panes{padding:0 2px;flex:1;scrollbar-width:thin;scrollbar-color:#b8ad9d transparent}
+#prefs.bankDrawer>.row:first-child{margin:0;padding-bottom:6px;border-color:var(--edge)}
+#bankHead{position:sticky;top:0;background:var(--cream);padding:4px 0 9px;z-index:1}
+#bankHead:has(~ #wordPanel[hidden]) #tagTools{display:none}#bankTotal{font-size:14px;font-weight:500;color:var(--muted);margin-right:auto}
+#bankHead button,#tagTools button{font-size:14px;padding:9px 8px;white-space:nowrap}
+#bankHead .row,#tagTools{gap:5px}
+#tagTools{display:flex;align-items:center}
+#prefs #tagTools input,#prefs #tagTools select{font-size:16px;min-width:0;padding:9px;border:1px solid var(--edge);margin:0;border-radius:12px;height:41px}
+#tagTools input{flex:1}
+#tagTools select{width:30%}
+#tagTools #addCard{background:var(--ink);color:white;border-radius:11px;height:41px}
+#prefs article.tagCard{margin:0 0 9px;padding:12px;border:1px solid var(--edge);border-radius:15px;background:#f4ebdc;content-visibility:auto;contain-intrinsic-size:auto 122px}
+.tagTop,.tagBottom,.priorities{display:flex;align-items:center;gap:8px}
+.tagBottom{margin-top:8px}
+#prefs .tagCard input[type=text]{width:0;flex:1;min-width:0;font-size:16px;line-height:1.35;height:44px;padding:9px 11px;margin:0;border:1px solid #d7cbb8;background:#fcf8f0;border-radius:12px;text-overflow:ellipsis}
+#prefs .tagCard input[type=text]:focus{border-color:#98734c;outline:2px solid #dec39b;text-overflow:clip}
+#prefs .tagCard input[type=checkbox]{appearance:none;flex:none;width:44px;height:25px;margin:0;background:#b9b0a3;border:0;border-radius:16px;padding:3px;cursor:pointer}
+#prefs .tagCard input[type=checkbox]:checked{background:#bc462e}
+.tagCard input[type=checkbox]:before{content:'';display:block;background:white;width:19px;height:19px;border-radius:50%}
+.tagCard input[type=checkbox]:checked:before{transform:translateX(19px)}
+#prefs .inactive input[type=text]{color:#867d70}
+.tagCard button{justify-content:center;height:42px;min-width:36px;padding:0 8px;font-size:14px;border-radius:11px}
+.tagCard .removeWord{color:#675d50}
+.priorities,.fixWord{border:1px solid #d4c7b3;border-radius:11px;overflow:hidden;gap:0}
+.priorities button{border-radius:0;height:40px}
+.tagCard button[aria-pressed=true]{background:#261f19;color:white}
+.fixWord{min-width:48px!important}
+@container(max-width:1100px){#tabs{grid-template-columns:repeat(4,1fr)}#tabs button{min-height:39px;padding:6px}}
+@container(max-width:500px){#tabs button{font-size:12px;padding:5px 1px}#tabs svg{display:none}.assistant{font-size:16.5px}#model strong{font-size:15px}footer{font-size:12px}}
+@media(max-width:455px){#prefs.bankDrawer[open]{padding-inline:10px;border-radius:0}#prefs article.tagCard{padding:9px}.tagBottom,.tagTop{gap:5px}.tagCard button{padding:0 5px;min-width:31px}#bankHead button{font-size:13px;padding-inline:5px}}
+@media(max-height:550px){#tabs{display:flex}}
+</style>
+<style>
+#pinList{margin-top:12px}
+#pinList .row{border:1px solid #d9cebc;background:#f4ebdc;border-radius:16px;gap:5px;padding:4px 7px;margin:5px 0;min-height:58px}
+#pinList .row.isPinned{background:#221d19;color:#fffaf1;border-color:#221d19}
+#pinList .row button:first-child{font-size:16px;line-height:1.35;padding:5px 6px}
+#pinList .row button:first-child small{font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:2px 0 0;color:#63574b}
+#pinList .row.isPinned button:first-child small{color:#ded5c9}
+#pinList .row button{background:transparent;color:inherit}
+#pinList .row button:hover{background:#906b4820}
+#pinList .star{font-size:22px;width:38px;justify-content:center;padding:5px}
+#pinList .row .star[aria-pressed=true]{color:#ffcf68}
+.pinLabel{font-size:13px;max-width:24%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav button[aria-current=true]{background:#e6d8c4;color:#482e20;font-weight:600}
+</style>
+<style>
+aside{width:clamp(228px,21vw,260px);padding:12px;gap:4px}
+aside>.green{margin:12px 0 6px;padding:11px}
+aside strong{font-size:14px;color:var(--muted);padding-left:7px}
+#historyQuery{margin:0 0 6px;padding:9px 12px}
+#chooseChats,#pickAll,#batch button,#appPrefs button{color:#803726;font-weight:600;padding:8px}
+#batch .row{justify-content:space-between}
+#batch{border-bottom:1px solid var(--edge);padding-bottom:6px}
+#batch button:disabled,#appPrefs button:disabled{opacity:.4}
+#batch #eraseChats{background:var(--accent);color:white;padding-inline:18px}
+nav{min-height:0}
+nav .row{gap:2px}
+nav button:first-child{min-width:0;padding:11px 9px}
+nav button[aria-pressed=true]{background:#ead8bd}
+nav button[aria-pressed]::before{content:"";display:inline-grid;place-items:center;width:17px;height:17px;border:1px solid #968675;border-radius:5px;vertical-align:middle;margin-right:9px}
+nav button[aria-pressed=true]::before{content:"✓";background:var(--accent);color:white;font-size:13px}
+#openAppPrefs{border-top:1px solid var(--edge);border-radius:0;padding:14px 10px max(12px,env(safe-area-inset-bottom))}
+#appPrefs{width:min(460px,95%);padding:20px}
+#appPrefs b{font-size:20px}
+#appPrefs .setting{border-color:var(--edge)}
+#appPrefs small{display:block;font-weight:400;margin:5px 0 0;line-height:1.55}
+#appPrefs input{accent-color:var(--accent);margin:0;padding:0}
+#appPrefs input[type=checkbox]{width:22px;height:22px}
+#appPrefs input:before{display:none}
+.scaleTitle{margin-top:16px;flex-wrap:wrap}
+.scaleTitle output{font-weight:bold;color:var(--accent)}
+#appPrefs .scaleTitle button{font-size:13px}#appPrefs .scaleRow input{min-width:0}#appPrefs .scaleRow button{background:var(--sand);font-size:20px;min-width:40px;justify-content:center}
+#appPrefs p{margin-bottom:0}
+main{zoom:var(--tools-scale,1);container-type:inline-size}
+#wrap{zoom:var(--relative-chat-scale,1);container-type:inline-size}
+main header{padding:6px 12px;gap:5px}
+#model{min-height:40px;padding:4px 11px}
+#foldTools[aria-pressed=true]{background:var(--sand);color:var(--accent)}
+main #tabs{display:flex;flex-wrap:nowrap;gap:5px;padding:2px 12px 7px;overflow-x:auto;scrollbar-width:thin}
+main #tabs button{min-height:36px;font-size:14px;padding:5px 9px;flex:1 0 auto;gap:4px}
+section,#feed{width:min(1080px,calc(100% - 32px))}
+main section{padding-top:5px;max-height:52%;padding-bottom:env(safe-area-inset-bottom)}
+#feed .assistant,#feed .user{margin-block:14px}
+#feed .user{max-width:92%}
+#toolShelf{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+#toolShelf>div{margin:0;gap:5px;flex-wrap:nowrap;overflow:auto;scrollbar-width:thin}
+#toolShelf #ruleBar{width:100%}
+#ruleBar button,#randomBar>*{white-space:nowrap;flex:none}
+#ruleBar button,#roll,#rollPrefs,#pinBadge{min-height:36px;padding:6px 10px;font-size:14px}
+#quantities{display:flex}
+#quantities .stepper{display:flex;padding:0 2px 0 8px;gap:0;flex:none}
+#quantities label{margin:0;font-size:13px}
+#quantities small{display:block;margin:0;font-size:10px}
+#quantities button,#randomBar .counter button{width:32px;min-height:36px;height:36px}
+#quantities input{width:52px;min-height:36px;height:36px}
+#box{display:grid;grid-template-columns:auto 1fr auto;align-items:end;border-radius:20px;padding:6px;gap:6px}
+#preview{grid-column:1/-1}
+#box>.row{display:contents}
+#attach{grid-column:1;grid-row:2}
+#send{grid-column:3;grid-row:2;padding:11px}
+#box #q{grid-column:2;grid-row:2;min-width:0;min-height:42px;line-height:1.45;padding:9px 1px;max-height:20dvh}
+footer{padding:5px 0;font-size:12px}
+@container (max-width:900px){main #tabs button{font-size:13px;padding-inline:7px}main #tabs svg{display:none}}
+@container (max-width:520px){
+main header,main #tabs{padding-inline:6px;gap:3px}
+main header button:not(#model){padding:8px}
+section,#feed{width:calc(100% - 16px)}
+#toolShelf #quantities,#toolShelf #randomBar{width:100%;gap:4px}
+#quantities .stepper{flex:auto;padding:0 1px;justify-content:space-evenly}
+#quantities label{font-size:12px;max-width:63px}
+#quantities input{width:45px}
+#quantities button{width:28px}
+#roll,#rollPrefs,#pinBadge{padding-inline:7px;font-size:13px}
+#randomBar .counter button{width:28px}
+#box #q{font-size:16px}
+footer{font-size:11px}
+}
+@container (max-width:350px){#quantities .stepper{display:grid;grid-template-columns:1fr auto 1fr}#quantities label{grid-column:1/-1;max-width:none}#quantities small{display:none}}
+@media(max-height:500px){aside{overflow:auto}nav{min-height:90px}aside>.green{margin:0}footer{display:none}}
+</style>
+<style>
+body{position:fixed;inset:var(--view-top,0px) 0 auto;height:var(--view-height,100dvh)}
+main,#wrap{min-height:0}
+main section{display:flex;flex-direction:column;overflow:hidden;max-height:58%;min-height:0}
+#composerControls{overflow:auto;min-height:0;overscroll-behavior:contain}
+#box,footer{flex:none}
+#box{row-gap:0}
+#thumb{height:52px;object-fit:contain}
+#preview{padding-bottom:4px}
+#pinStrip{display:flex;align-items:flex-start;gap:6px;padding:1px 0 6px;min-width:0;flex:none}
+#pinStrip button,#pinChips span{font-size:14px;line-height:20px;border-radius:10px;padding:5px 10px;white-space:nowrap;min-height:32px}
+#pinStrip button{flex:none;font-weight:600}
+#pinStrip #pinBadge{background:#312921;border:1px solid #312921;color:var(--cream)}
+#pinChips{flex:1;display:flex;gap:5px;overflow:auto;min-width:0;scrollbar-width:thin}
+#pinChips span{color:#66321e;background:#f7e6cf;border:1px solid #e6cba9;flex:none}
+#pinChips .starred:before{content:'★ ';color:#a04424}
+#pinStrip.expanded #pinChips{flex-wrap:wrap;max-height:clamp(40px,calc(var(--available,100dvh) * .11),120px)}
+#pinStrip.expanded span{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#expandPins{color:#873b25;background:#f1e7d6}
+main #box #q{max-height:min(20dvh,calc(var(--available,100dvh) * .17))}
+body.shortView footer,body.shortView #tabs{display:none}
+body.shortView main section{max-height:calc(100% - 60px);padding-bottom:2px}
+body.shortView #box #q{max-height:64px}
+body.shortView #pinStrip.expanded #pinChips{max-height:36px}
+body.shortView #thumb{height:30px}
+body.shortView #preview button{padding:4px}
+body.tinyView main header,body.tinyView #preview{display:none}
+body.tinyView main section{max-height:100%}
+body.tinyView #pinStrip.expanded #pinChips{max-height:32px}
+</style>
+<style>
+#resetPrompt{border:1px solid var(--edge);color:#873b25;padding:6px 10px;min-height:38px;font-size:14px;background:var(--paper)}
+#resetPrompt:hover{background:#f4e3cd}
+#resetPrompt:disabled{opacity:.5}
+@container (max-width:420px){
+ #randomBar #resetPrompt{padding:5px 7px;font-size:13px}
+ #randomBar #rollPrefs{padding:6px}
+ #randomBar #elementCount{padding-inline:5px 1px}
+}
+@container (max-width:365px){#toolShelf #randomBar{flex-wrap:wrap}}
+</style>
+<style>
+#box #send.stopping{border-radius:15px;padding:10px 12px;gap:4px;white-space:nowrap;background:#a73825;color:white;font-weight:600;min-height:42px}
+#send.stopping svg{fill:currentColor;width:16px;height:16px}
+</style>
+<style>
+aside{width:clamp(256px,22vw,302px)}
+@media(max-width:760px){aside{width:min(320px,89vw)}}
+nav{overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-top:34px}
+nav .historyGroup{position:sticky;top:0;z-index:1;background:#f2ebde;color:#80614c;font-size:13px;font-weight:650;padding:10px 7px 6px}
+nav .chatRow{border-radius:13px;gap:0;margin:2px 0;min-height:52px}
+nav .chatRow:has([aria-current=true]){background:#e6d8c4;box-shadow:inset 3px 0 var(--accent)}
+nav .chatRow:has([aria-pressed=true]){background:#ead8bd}
+nav .chatRow .chatLink{padding:9px 5px 9px 10px;line-height:1.4;background:transparent}
+nav .chatLink span,nav .chatLink small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav .chatLink small{font-size:12px;font-weight:400;margin:3px 0 0;color:#726251}
+nav .chatLink[aria-pressed]{padding-left:34px;position:relative}
+nav .chatLink[aria-pressed]:before{position:absolute;left:8px;top:50%;transform:translateY(-50%)}
+.chatPin,.chatMore{flex:none;justify-content:center;width:37px;height:43px;padding:0;color:#725f4d}
+.chatPin svg{width:18px;transform:rotate(32deg)}
+.chatPin.pinned{color:var(--accent)}
+.chatPin.pinned svg{fill:currentColor}
+.chatMore svg{stroke-width:3.6}
+#batch .row button{padding:8px 6px;font-size:14px}
+#batch #eraseChats{padding-inline:12px}
+#chatOptions{padding:20px;width:min(425px,94vw);overflow:auto;max-height:90dvh}
+#chatOptions h3{margin:0;font-size:19px}
+#optionTitle{margin:6px 0 18px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#renameForm{padding-bottom:15px;border-bottom:1px solid var(--edge);margin-bottom:8px}
+#renameForm label{font-weight:600;font-size:14px}
+#renameForm input{margin:6px 0;min-width:0}
+#renameForm button{flex:none;padding:12px 16px}
+#renameForm small{display:block;margin:2px 0}
+#chatOptions>button{width:100%;padding:13px 8px}
+#deleteOne{color:#a33321}
+#editing{background:#f3e7d4;color:#623923;display:flex;align-items:center;font-size:14px;line-height:1.45;padding:7px 10px;gap:8px;border-radius:12px;margin-bottom:6px}
+#editing button{flex:none;margin-left:auto;background:var(--paper);padding:8px 10px;font-size:14px}
+.messageActions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:4px}
+.messageActions small{margin:0;font-size:12px}
+.messageActions button{margin:0;padding:7px 9px;font-size:14px;color:#754024;gap:5px}
+.assistant .messageActions{justify-content:flex-start}
+.assistant .messageActions button{border:1px solid var(--edge);padding:5px 12px}
+.messageActions{flex-wrap:wrap}
+.messageActions svg{width:15px;height:15px}
+</style>
+<script src="/app.js?v=34"></script><script src="/computer.js"></script></html>
