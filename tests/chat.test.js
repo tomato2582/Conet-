@@ -337,3 +337,18 @@ test('Vercel AI Gateway：接続確認で残りクレジットを返す',async()
  const r=await call({provider:'vgKey',check:true,model:''},freshKey())
  assert.equal(r.code,200);assert.equal(JSON.parse(r.out).balance.amount,5)
 })
+
+test('400 が続くときは任意の指定を1つずつ外して送り直す',async()=>{
+ const sent=[]
+ mock((url,init)=>{
+ if(url.includes('/models'))return json(lfmThinking)
+ const b=JSON.parse(init.body);sent.push(b)
+ if(b.reasoning||b.stream_options)return json({error:{message:'Invalid request parameters'}},400)
+ return stream([{choices:[{delta:{content:'ok'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])
+ })
+ const r=await call({provider:'orKey',model:'liquid/lfm:free',think:true,limit:4096,messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(sent.length,3)
+ assert.equal(sent[0].usage,undefined)
+ assert.ok(sent[2].reasoning===undefined&&sent[2].stream_options===undefined&&sent[2].max_tokens===4096)
+ assert.equal(text(r.out),'ok')
+})

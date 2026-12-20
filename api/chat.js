@@ -193,6 +193,7 @@ module.exports=async(req,res)=>{
  }
  const body={model,messages,stream:true}
  const AUTO_ROUNDS=4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
+ const OPTIONAL=[['reasoning'],['stream_options'],['max_tokens'],['chat_template_kwargs'],['reasoning_effort']]
  const RETHINK_PROMPT='【重要】前回は考える過程が長すぎて、回答を書く前に出力上限に達しました。今回は考える過程を数行に留め、すぐに回答本文を書いてください。下の検討メモはあなた自身がすでに考えた内容です。これを踏まえて、回答を最後まで書き終えることを最優先してください。'
  // 最後のユーザー発言に注記を足した messages を作る（画像付きの発言にも対応）
  function withNote(list,note){
@@ -207,7 +208,7 @@ module.exports=async(req,res)=>{
  body.provider={max_price:{prompt:0,completion:0,request:0,image:0}}
 
  }
- if(free){body.stream_options={include_usage:true};body.usage={include:true}}
+ if(free)body.stream_options={include_usage:true}
  // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
  const cap=verified?.out>0?verified.out:0
  if(cap&&body.max_tokens>cap)body.max_tokens=cap
@@ -287,7 +288,8 @@ module.exports=async(req,res)=>{
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
  const spent={in:0,out:0,cached:0,cost:0}
- let droppedReasoning=false,rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
+ const stripped=new Set()
+ let rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
  // 思考（推論）テキストを受け取ったらそのまま画面へ流す
  function think(text){
@@ -409,7 +411,11 @@ module.exports=async(req,res)=>{
  const raw=await upstream.text().catch(()=>'')
  const detail=upstreamMessage(raw)
  // 思考の指定（オフ・量）を受け付けないモデルは、指定を外して1度だけ送り直す
- if([400,422].includes(upstream.status)&&body.reasoning&&!droppedReasoning&&!/context|too long|too many/i.test(raw)){droppedReasoning=true;delete body.reasoning;attempt--;continue}
+ // 400/422（入力上限以外）は、任意の指定を1つずつ外して送り直す（思考の指定 → 使用量の要求 → 最大出力 → 思考切替）
+ if([400,422].includes(upstream.status)&&!/context|too long|too many/i.test(raw)){
+ const step=OPTIONAL.find(([k])=>!stripped.has(k)&&body[k]!==undefined)
+ if(step){stripped.add(step[0]);delete body[step[0]];emit({phase:'retrying',attempt:attempt+2,status:upstream.status});attempt--;continue}
+ }
  if([400,413,422].includes(upstream.status)&&(upstream.status===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
  if(!job&&!begun)return res.status(413).json({error:'モデルの入力上限を超えました'})
  result.error='モデルの入力上限を超えたため、内容を省略せず生成を中止しました。長い入力に対応するモデルを選んでください。'
