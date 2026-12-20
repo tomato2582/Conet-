@@ -9,7 +9,7 @@
 Vercel Functions（api/*.js, Node.js, CommonJS）
    │  OpenAI互換の /chat/completions をストリーミングで中継
    ▼
-OpenRouter / NVIDIA / OrcaRouter / DeepSeek
+OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / DeepSeek
 ```
 
 - フレームワークもビルドもありません。静的ファイル＋ `api/` の関数だけです。
@@ -22,6 +22,9 @@ OpenRouter / NVIDIA / OrcaRouter / DeepSeek
 | `orKey` | OpenRouter | `https://openrouter.ai/api/v1` | 無料モデル（`:free` かつ料金0）だけ許可。`HTTP-Referer`/`X-Title` を付与 |
 | `nvKey` | NVIDIA | `https://integrate.api.nvidia.com/v1` | `/models` に料金情報が無いので、IDで会話用でないモデル（embed, rerank, guard…）を除外 |
 | `ocKey` | OrcaRouter | `https://api.orcarouter.ai/v1` | `orcarouter/free` |
+| `gmKey` | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | 無料枠のモデルだけ。一覧は本来の API（`/v1beta/models`, `x-goog-api-key`）から読み、料金ページ（`pricing.md.txt`、12時間キャッシュ）で Free Tier が Free of charge のモデルと Gemma に絞る。TTS・Live・画像などは除外 |
+| `plKey` | Pollinations | `https://gen.pollinations.ai/v1` | `paid_only` を除き、単価0（完全無料）と 🌱クエストクレジットで使えるモデルだけ。停止中・エージェント・特化型と、有料のコミュニティモデルは除外。残りは `/account/balance` |
+| `vgKey` | Vercel AI Gateway | `https://ai-gateway.vercel.sh/v1` | クレジット消費。料金と無料クレジット可否を表示 |
 | `dsKey` | DeepSeek公式 | `https://api.deepseek.com` | 有料。`deepseek-flash` と `deepseek-v4-pro` のみ。思考レベル `low/high/max` |
 
 ## /api/chat の動き

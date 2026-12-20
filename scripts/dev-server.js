@@ -22,9 +22,32 @@ if(mock){
  let busy=0,vgSpent=0
  global.fetch=async(url,init={})=>{
  const u=String(url)
- if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh/.test(u))return real(url,init)
+ if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai/.test(u))return real(url,init)
  const auth=init.headers?.Authorization||''
+ const gkey=init.headers?.['x-goog-api-key']||''
  if(auth.endsWith(' bad'))return json({error:{message:'invalid key'}},401)
+ // Gemini：料金ページ（無料枠の判定）とモデル一覧
+ if(u.includes('ai.google.dev'))return new Response('# pricing\n## Gemini Free {#a}\n*[`gemini-mock-flash`](/x)*\n<th>\nInput price\n</th>\n<th>\nFree of charge\n</th>\n## Gemini Paid {#b}\n*[`gemini-mock-pro`](/x)*\n<th>\nInput price\n</th>\n<th>\nNot available\n</th>\n',{status:200})
+ if(u.includes('generativelanguage.googleapis.com/v1beta/models')){
+ if(gkey==='bad')return json({error:{code:400,message:'API key not valid. Please pass a valid API key.',status:'INVALID_ARGUMENT'}},400)
+ return json({models:[
+ {name:'models/gemini-mock-flash',displayName:'Gemini Mock Flash',outputTokenLimit:65536,supportedGenerationMethods:['generateContent'],thinking:true},
+ {name:'models/gemini-mock-pro',displayName:'Gemini Mock Pro (paid only)',outputTokenLimit:65536,supportedGenerationMethods:['generateContent'],thinking:true},
+ {name:'models/gemini-mock-flash-tts',displayName:'Gemini Mock TTS',supportedGenerationMethods:['generateContent']},
+ {name:'models/gemma-mock-27b-it',displayName:'Gemma Mock 27B',outputTokenLimit:8192,supportedGenerationMethods:['generateContent']}]})
+ }
+ // Pollinations：完全無料・🌱クエストクレジット・有料専用・停止中・コミュニティ
+ if(u.includes('pollinations.ai')){
+ if(u.endsWith('/v1/models'))return json({object:'list',data:[
+ {id:'pollinations/mock-free',title:'Polli Mock Free',category:'text',community:false,paid_only:false,input_modalities:['text'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],pricing:{currency:'pollen',promptTextTokens:'0',completionTextTokens:'0'},health:{status:'healthy'}},
+ {id:'openai/mock-nano',title:'Mock Nano (quest)',category:'text',community:false,paid_only:false,input_modalities:['text','image'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],supported_parameters:['reasoning_effort'],reasoning:true,pricing:{currency:'pollen',promptTextTokens:'0.00000015',completionTextTokens:'0.0000009'},health:{status:'healthy'}},
+ {id:'anthropic/mock-paid',title:'Mock Paid only',category:'text',community:false,paid_only:true,input_modalities:['text'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],pricing:{currency:'pollen',promptTextTokens:'0.000003',completionTextTokens:'0.000015'},health:{status:'healthy'}},
+ {id:'meta/mock-down',title:'Mock Down',category:'text',community:false,paid_only:false,input_modalities:['text'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],pricing:{currency:'pollen',promptTextTokens:'0.0000001',completionTextTokens:'0.0000001'},health:{status:'down'}},
+ {id:'community/someone/mock-priced',title:'Community priced',category:'text',community:true,paid_only:false,input_modalities:['text'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],pricing:{currency:'pollen',promptTextTokens:'0.0000001',completionTextTokens:'0.0000001'},health:{status:'healthy'}},
+ {id:'flux',title:'Image model',category:'image',paid_only:false,input_modalities:['text'],output_modalities:['image'],pricing:{currency:'pollen'},health:{status:'healthy'}}]})
+ if(u.endsWith('/account/key'))return json({valid:true})
+ if(u.endsWith('/account/balance'))return json({balance:Number((0.25-vgSpent).toFixed(6))})
+ }
  if(u.includes('ai-gateway.vercel.sh')){
  if(u.includes('/models'))return json({object:'list',data:[
  {id:'openai/gpt-mock-mini',name:'GPT Mock mini',type:'language',max_tokens:16000,tags:['reasoning'],modalities:{input:['text','image'],output:['text']},pricing:{input:'0.00000015',output:'0.0000006'},...(auth?{model_eligibility:{status:'eligible'}}:{})},
@@ -72,7 +95,7 @@ if(mock){
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }
- if(u.includes('ai-gateway'))vgSpent+=0.00135
+ if(u.includes('ai-gateway')||u.includes('pollinations'))vgSpent+=0.00135
  for(const t of ['こんにちは！','モックの応答です。\n\n','```js\nconsole.log("hi")\n```\n','以上です。']){send({choices:[{delta:{content:t}}]});await wait(300)}
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close()

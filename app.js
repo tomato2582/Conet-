@@ -11,13 +11,14 @@ let cfg=JSON.parse(localStorage.conetPrefs||'{}'),editAt=-1
 cfg.unified??=!!cfg.search&&!!cfg.external
 const providers={
  orKey:[orList,'openrouter/free'],dsKey:[dsList,'deepseek-flash'],
- nvKey:[nvList,'nvidia/nemotron-3.5-super-vl-120b-a12b'],ocKey:[ocList,'orcarouter/free'],vgKey:[vgList,'']
+ nvKey:[nvList,'nvidia/nemotron-3.5-super-vl-120b-a12b'],ocKey:[ocList,'orcarouter/free'],vgKey:[vgList,''],
+ gmKey:[gmList,''],plKey:[plList,'']
 }
-const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter',vgKey:'Vercel AI'}
+const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter',vgKey:'Vercel AI',gmKey:'Gemini',plKey:'Pollinations'}
 // 料金表示（Vercel：100万トークンあたりの米ドル）と、クレジット制の残り
 const usd=n=>n==null||!Number.isFinite(n)?'?':n===0?'$0':n<0.01?'$'+Number(n.toPrecision(2)):'$'+(Math.round(n*100)/100).toFixed(2)
 const priceText=m=>m.price?'入力'+usd(m.price.in)+'・出力'+usd(m.price.out)+'／100万トークン':''
-const creditText=m=>m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
+const creditText=m=>m.provider==='plKey'?(m.credit==='free'?'完全無料'+(m.community?'（コミュニティ運営）':''):'🌱 無料クレジット消費'):m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
 const money=b=>b?(b.currency==='CNY'?'¥':'$')+b.amount.toFixed(Math.abs(b.amount)<100?4:2)+(b.currency&&!['USD','CNY'].includes(b.currency)?' '+b.currency:''):''
 const uid=m=>m.provider+'|'+m.id
 // 呼び出せなかった（gone・3日）／提供元で一時停止中だった（down・1時間）モデルを覚えて一覧に表示する
@@ -42,7 +43,7 @@ let choices=JSON.parse(localStorage.conetModels||'[]'),draft=[],source='orKey',v
 choices=choices.filter(m=>{
  if(m.provider==='dsKey')return ['deepseek-flash','deepseek-v4-pro'].includes(m.id)
  if(m.provider==='vgKey')return m.chat!==false
- return m.rate==='無料'&&m.chat!==false&&['orKey','nvKey','ocKey'].includes(m.provider)
+ return m.rate==='無料'&&m.chat!==false&&['orKey','nvKey','ocKey','gmKey','plKey'].includes(m.provider)
 }).map(m=>({...m,rate:m.provider==='dsKey'||m.provider==='vgKey'?'有料':'無料'}))
 localStorage.conetModels=JSON.stringify(choices)
 const active=()=>choices.find(m=>uid(m)===model.value)
@@ -83,8 +84,8 @@ function renderModelLimits(){
 }
 const provider=()=>active()?.provider
 const vision=()=>!!active()&&active().image===true
-const serviceOrder=['orKey','nvKey','ocKey','vgKey','dsKey']
-const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':k==='vgKey'?' Gateway · クレジット消費':' · 無料のみ（送信時確認）')
+const serviceOrder=['orKey','gmKey','plKey','nvKey','ocKey','vgKey','dsKey']
+const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':k==='vgKey'?' Gateway · クレジット消費':k==='gmKey'?' · 無料枠のみ':k==='plKey'?' · 無料・🌱無料クレジットのみ':' · 無料のみ（送信時確認）')
 // Approximate family order based on the Dec 2026 Artificial Analysis v5 leaderboard.
 // Routes and untested families have separate buckets.
 const families=[
@@ -148,7 +149,7 @@ model.onclick=()=>{
  heading.textContent=groupTitle(k);group.append(heading)
  for(const m of members){
  const row=document.createElement('button'),selected=uid(m)===model.value
- row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(m.provider==='vgKey'?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
+ row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(m.provider==='plKey'&&m.credit==='quest'?' 🌱':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(['vgKey','plKey'].includes(m.provider)?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
  if(members.some(other=>other!==m&&shortName(other)===shortName(m)))row.textContent+=' · '+m.id
  if(selected)focusRow=row
  row.onclick=()=>{model.value=uid(m);localStorage.conetSelected=model.value;paintSelection();modelMenu.close();refresh()}
@@ -197,7 +198,7 @@ function drawModels(){
  row.className='modelRow'
  const on=draft.some(d=>uid(d)===uid(m))
  label.textContent=shortName(m)
- info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'?creditText(m)+' ・ '+priceText(m):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
+ info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'||m.provider==='plKey'&&m.credit==='quest'?creditText(m)+' ・ '+priceText(m):m.provider==='plKey'?creditText(m):m.provider==='gmKey'?'無料枠':m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
  if(brokenOf(m))row.classList.add('broken')
  b.textContent=on?'−':'＋';b.className=on?'minus':''
  b.ariaLabel=m.id+(on?'を解除':'を追加')
@@ -232,7 +233,7 @@ async function loadModels(){
  if(!unique.size){loadInfo.textContent='無料の会話モデルを確認できません。料金情報のないモデルは除外します。';drawModels();return}
  available=Array.from(unique.values())
 
- loadInfo.textContent=(service==='vgKey'?'会話モデル '+available.length+'件（無料クレジット可 '+available.filter(m=>m.credit==='free').length+'件）':'無料 '+available.length+'件')+' ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')
+ loadInfo.textContent=(service==='vgKey'?'会話モデル '+available.length+'件（無料クレジット可 '+available.filter(m=>m.credit==='free').length+'件）':service==='plKey'?'無料で使える '+available.length+'件（完全無料 '+available.filter(m=>m.credit==='free').length+'件・🌱無料クレジット '+available.filter(m=>m.credit==='quest').length+'件）':service==='gmKey'?'無料枠のモデル '+available.length+'件':'無料 '+available.length+'件')+' ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')
  drawModels();return
  }catch{if(seq!==requestNumber)return}
  }

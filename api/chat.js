@@ -9,10 +9,33 @@ const TRANSIENT=[408,425,429,500,502,503,504,520,522,524,529]
 // テストでは CONET_RETRY_SCALE=0 で待ち時間を無くす
 const sleep=ms=>new Promise(r=>setTimeout(r,ms*Number(process.env.CONET_RETRY_SCALE??1)))
 const digest=s=>crypto.createHash('sha256').update(String(s||'')).digest('hex').slice(0,32)
+// Gemini：無料枠のあるモデル（公式の料金ページで「Free Tier」が Free of charge のもの）。半日ごとに読み直す
+const GEMINI_FREE_FALLBACK=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3-flash-preview','gemini-helium','gemini-4-hydrogen']
+const geminiFreeCache=globalThis.__conetGeminiFree||(globalThis.__conetGeminiFree={time:0,ids:null})
+function parseGeminiFree(text){
+ const ids=new Set()
+ for(const part of String(text).split(/\n## /).slice(1)){
+ const m=part.match(/Input price\s*<\/t[hd]>\s*<t[hd]>\s*([\s\S]*?)\s*<\/t[hd]>/)
+ if(!m||!/free of charge/i.test(m[1]))continue
+ for(const [,id] of part.matchAll(/\*\[`([a-z0-9.-]+)`\]/g))ids.add(id)
+ }
+ return ids
+}
+async function geminiFreeIds(){
+ if(geminiFreeCache.ids&&Date.now()-geminiFreeCache.time<12*60*60*1000)return geminiFreeCache.ids
+ try{
+ const r=await fetch('https://ai.google.dev/gemini-api/docs/pricing.md.txt',{redirect:'follow',signal:AbortSignal.timeout(8000)})
+ if(r.ok){const ids=parseGeminiFree(await r.text());if(ids.size){geminiFreeCache.ids=ids;geminiFreeCache.time=Date.now();return ids}}
+ }catch{}
+ return geminiFreeCache.ids||new Set(GEMINI_FREE_FALLBACK)
+}
+// モデルIDの版表記（-001・-latest・-preview-09-2026 など）を外して料金ページの名前とそろえる
+const geminiBase=id=>{let t=String(id).replace(/^models\//,''),prev;do{prev=t;t=t.replace(/-(?:\d{3}|latest|preview(?:-\d{2}-\d{4})?|exp(?:-\d{4})?)$/,'')}while(t!==prev);return t}
+const geminiSkip=/(tts|live|transcribe|image|embedding|robotics|audio|aqa|imagen|veo|lyria|decision|computer-use|genie|omni)/i
 // 提供元のエラーメッセージを短く安全な文字列にする（キーらしき文字列は伏せる）
 function upstreamMessage(raw){
  let text=''
- try{const j=typeof raw==='string'?JSON.parse(raw):raw;text=j?.error?.metadata?.raw||j?.error?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
+ try{let j=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(j))j=j[0];text=j?.error?.metadata?.raw||j?.error?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
  if(typeof text!=='string')text=JSON.stringify(text)
  return text.replace(/(sk|nvapi|tvly)-[\w-]{6,}/gi,'***').replace(/\s+/g,' ').trim().slice(0,240)
 }
@@ -33,7 +56,9 @@ module.exports=async(req,res)=>{
  ['ocKey',['orca','https://api.orcarouter.ai/v1']],
  ['nvKey',['nvidia','https://integrate.api.nvidia.com/v1']],
  ['dsKey',['deepseek','https://api.deepseek.com']],
- ['vgKey',['vercel','https://ai-gateway.vercel.sh/v1']]
+ ['vgKey',['vercel','https://ai-gateway.vercel.sh/v1']],
+ ['gmKey',['gemini','https://generativelanguage.googleapis.com/v1beta/openai']],
+ ['plKey',['pollinations','https://gen.pollinations.ai/v1']]
  ])
  const source=req.body?.provider||({'openrouter/free':'orKey','orcarouter/free':'ocKey','nvidia/nemotron-3.5-super-vl-120b-a12b':'nvKey','deepseek-flash':'dsKey','deepseek-v4-pro':'dsKey'})[model]
  if(!routes.has(source))return res.status(400).end()
@@ -54,6 +79,15 @@ module.exports=async(req,res)=>{
  let verified
  function allowed(id,x){
  if(service==='vercel')return (x.type??'language')==='language'&&!x.deprecated_at
+ // Gemini：無料枠のある会話モデルだけ（Gemma は無料）
+ if(service==='gemini')return x.free===true&&!geminiSkip.test(id)
+ // Pollinations：有料クレジット専用・エージェント・特化型・停止中を除く。コミュニティ（第三者運営）は完全無料のものだけ
+ if(service==='pollinations'){
+ if(x.category!=='text'||x.paid_only===true||x.agent||x.is_specialized||x.health?.status==='down')return false
+ if(Array.isArray(x.supported_endpoints)&&!x.supported_endpoints.includes('/v1/chat/completions'))return false
+ if(Array.isArray(x.input_modalities)&&x.input_modalities.includes('audio'))return false
+ return !x.community||pollinationsFree(x)
+ }
  const price=x.pricing??{}
  const zero=v=>v===0||typeof v==='string'&&/^0+(?:[.]0+)?$/.test(v.trim())
  if(x.is_free===false||x.paid===true||x.is_paid===true||x.chat===false)return false
@@ -69,9 +103,20 @@ module.exports=async(req,res)=>{
  if(/(?:^|[\/_.-])(embed(?:ding|dings)?|rerank(?:er)?|moderation|tts|whisper)(?:$|[\/_.:-])/i.test(id))return false
  return true
  }
- // 残りクレジット（Vercel AI Gateway）／残高（DeepSeek）
+ // Pollinations：生成の単価がすべて0なら完全無料（それ以外は 🌱 クエストクレジットを消費）
+ function pollinationsFree(x){
+ const p=x.pricing||{}
+ return Object.entries(p).filter(([k])=>k!=='currency').every(([,v])=>Number(v)===0)
+ }
+ // 残りクレジット（Vercel AI Gateway・Pollinations）／残高（DeepSeek）
  async function balanceOf(auth){
  try{
+ if(service==='pollinations'){
+ const r=await fetch('https://gen.pollinations.ai/account/balance',{headers:{Authorization:auth,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)})
+ if(!r.ok)return null
+ const amount=Number((await r.json()).balance)
+ return Number.isFinite(amount)?{amount,currency:'USD'}:null
+ }
  if(service==='vercel'){
  const r=await fetch(base+'/credits',{headers:{Authorization:auth,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)})
  if(!r.ok)return null
@@ -97,6 +142,23 @@ module.exports=async(req,res)=>{
  const c=await r.json().catch(()=>({}))
  return res.json({ok:true,balance:{amount:Number(c.balance),currency:'USD'}})
  }
+ // Gemini：キーでモデル一覧を読めれば認証OK
+ if(check&&service==='gemini'){
+ if(!req.headers.authorization)return res.status(401).end()
+ const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=50',{headers:{'x-goog-api-key':req.headers.authorization.replace(/^Bearer\s+/i,''),Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)}).catch(()=>null)
+ if(!r)return res.status(502).end()
+ if(!r.ok){const raw=await r.text().catch(()=>'');return res.status(r.status===400&&/API[_ ]KEY|api key/i.test(raw)?401:r.status).end()}
+ return res.json({ok:true})
+ }
+ // Pollinations：キーの有効性と残りクレジット
+ if(check&&service==='pollinations'){
+ if(!req.headers.authorization)return res.status(401).end()
+ const r=await fetch('https://gen.pollinations.ai/account/key',{headers:{Authorization:req.headers.authorization,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)}).catch(()=>null)
+ if(!r)return res.status(502).end()
+ if(!r.ok)return res.status(r.status).end()
+ const balance=await balanceOf(req.headers.authorization)
+ return res.json({ok:true,...(balance?{balance}:{})})
+ }
  if(req.body.catalog&&service==='deepseek')return res.json({models:deep.map((id,i)=>({id,name:i?'DeepSeek V4 Pro':'DeepSeek Flash',rate:'有料',image:!i,chat:true,reason:true}))})
  if(!req.body.catalog&&(typeof model!=='string'||!model.trim()||model.length>512))return res.status(400).end()
  if(service==='deepseek'&&!deep.includes(model))return res.status(400).end()
@@ -112,6 +174,25 @@ module.exports=async(req,res)=>{
  let r=null
  try{
  const get=path=>fetch(base+path,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
+ if(service==='gemini'){
+ // Gemini の一覧は OpenAI 互換の窓口では詳細が出ないため、本来の API から読む（キーが必要）
+ if(!headers.Authorization)return {status:401}
+ const [free,g]=await Promise.all([geminiFreeIds(),fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',{headers:{'x-goog-api-key':headers.Authorization.replace(/^Bearer\s+/i,''),Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})])
+ r=g
+ if(r.ok){
+ const items=((await r.json()).models||[]).filter(x=>Array.isArray(x.supportedGenerationMethods)&&x.supportedGenerationMethods.includes('generateContent')).map(x=>{
+ const id=String(x.name||'').replace(/^models\//,'')
+ return {id,name:x.displayName||id,free:free.has(geminiBase(id))||/^gemma-/.test(id),gemini:true,thinking:x.thinking===true,out:Number(x.outputTokenLimit)||undefined}
+ })
+ catalogCache.set(cacheKey,{time:Date.now(),items})
+ return {items}
+ }
+ status=r.status===400?401:r.status
+ if([401,403].includes(status))return {status}
+ if(!TRANSIENT.includes(status))break
+ if(attempt<2)await sleep(retryDelay(r,attempt))
+ continue
+ }
  r=await get(free&&headers.Authorization?'/models/user':service==='vercel'&&headers.Authorization?'/models?include_availability':'/models')
  if(service==='vercel'&&headers.Authorization&&!r.ok&&r.status!==401&&r.status!==403)r=await get('/models')
  if(free&&headers.Authorization&&[404,405].includes(r.status))r=await get('/models')
@@ -152,6 +233,12 @@ module.exports=async(req,res)=>{
  if(Array.isArray(output)&&!output.includes('text')||Array.isArray(input)&&!input.includes('text'))return null
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
  const rate=service==='vercel'?'有料':'無料'
+ if(service==='gemini')return {id,name:x.name,rate,image:/^gemini-/.test(id)?true:null,chat:true,reason:x.thinking,out:x.out}
+ if(service==='pollinations'){
+ const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
+ const p=x.pricing||{}
+ return {id,name:typeof x.title==='string'?x.title:id,rate,image:Array.isArray(input)?input.includes('image'):null,chat:true,reason:x.reasoning===true||(Array.isArray(x.supported_parameters)&&x.supported_parameters.includes('reasoning_effort')),effort:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning_effort'):false,out:Number(x.top_provider?.max_completion_tokens)||undefined,price:{in:perM(p.promptTextTokens),out:perM(p.completionTextTokens),cache:perM(p.promptCachedTokens)},credit:pollinationsFree(x)?'free':'quest',community:x.community===true}
+ }
  // Vercel：100万トークンあたりの料金と、このキー（チーム）で使えるか（無料クレジット可／有料クレジットのみ）
  const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
  const price=service==='vercel'?{in:perM(x.pricing?.input),out:perM(x.pricing?.output),cache:perM(x.pricing?.input_cache_read)}:undefined
@@ -174,7 +261,7 @@ module.exports=async(req,res)=>{
  return res.json({ok:true,listing:true,count:models.length,inference:!!answer?.choices?.length,model:target.id,status:p.status})
  }catch{return res.json({ok:true,listing:true,count:models.length,inference:false,model:target.id})}
  }
- if(!verified)return res.status(422).json({error:service==='vercel'?'Vercel AI Gateway の会話モデルとして確認できません':'無料の会話モデルとして確認できません'})
+ if(!verified)return res.status(422).json({error:service==='vercel'?'Vercel AI Gateway の会話モデルとして確認できません':service==='gemini'?'Gemini の無料枠で使える会話モデルとして確認できません':'無料の会話モデルとして確認できません'})
  }
  }catch{return res.status(502).json({error:'モデル一覧を取得できませんでした'})}
  }
@@ -235,6 +322,10 @@ module.exports=async(req,res)=>{
  else body.reasoning=thinkLevel?{effort:thinkLevel}:{enabled:true}
  }
  if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:thinking}
+ // Gemini・Pollinations はモデル別に思考の量を選んだときだけ伝える（共通設定のときはモデル標準）
+ if(service==='gemini'&&thinkLevel&&verified?.reason)body.reasoning_effort=thinkLevel==='off'?'none':thinkLevel
+ if(service==='pollinations'&&verified?.effort&&['low','medium','high'].includes(thinkLevel))body.reasoning_effort=thinkLevel
+ if(service==='pollinations')body.stream_options={include_usage:true}
  if(service==='deepseek'){
  body.thinking={type:think?'enabled':'disabled'}
  if(think)body.reasoning_effort=['low','high','max'].includes(req.body.effort)?req.body.effort:'high'
@@ -275,6 +366,8 @@ module.exports=async(req,res)=>{
  if(free&&code===404&&/data policy|privacy|guardrail|no endpoints/i.test(detail))hint='　OpenRouter の Settings → Privacy で無料モデル向けのデータ方針を許可すると使える場合があります。'
  else if(free&&code===429&&/per-day|daily/i.test(detail))hint='　無料モデルの1日の上限に達しました（日本時間9時ごろリセット）。'
  else if(free&&code===429)hint='　無料モデルは混雑しやすいため、少し待つか別のモデルを選んでください。'
+ else if(service==='gemini'&&code===429)hint=/limit: 0/i.test(detail)?'　このモデルはあなたのキーでは無料枠の対象外です。別のモデルを選んでください。':'　Gemini の無料枠の上限です（1分あたり・1日あたりの回数制限。1日分は日本時間の夕方にリセット）。'
+ else if(service==='pollinations'&&code===402)hint='　Pollinations の 🌱クエストクレジットが足りません。enter.pollinations.ai の Quests で無料で増やせます。'
  return model+' ('+code+') '+(note||'モデルの提供元でエラーが発生しました')+(detail?'　詳細: '+detail:'')+hint
  }
  let begun=false
@@ -427,33 +520,35 @@ module.exports=async(req,res)=>{
  if(!upstream.ok){
  const raw=await upstream.text().catch(()=>'')
  const detail=upstreamMessage(raw)
- const kind=kindOf(upstream.status,raw)
+ // Gemini は無効なキーを 400 で返すので、キーの問題として扱う
+ const code=upstream.status===400&&/API[_ ]KEY[_ ]INVALID|API key not valid|API key expired/i.test(raw)?401:upstream.status
+ const kind=kindOf(code,raw)
  // 呼び出せない・停止中のモデルは、設定を外しても別のキーでも直らないので、すぐ知らせる
  if(kind){
- result.error=explain(upstream.status,detail,kind);result.unavailable=kind
- if(!job&&!begun)return res.status(upstream.status).json({error:result.error,unavailable:kind})
+ result.error=explain(code,detail,kind);result.unavailable=kind
+ if(!job&&!begun)return res.status(code).json({error:result.error,unavailable:kind})
  break keys
  }
  // 思考の指定（オフ・量）を受け付けないモデルは、指定を外して1度だけ送り直す
  // 400/422（入力上限以外）は、任意の指定を1つずつ外して送り直す（思考の指定 → 使用量の要求 → 最大出力 → 思考切替）
- if([400,422].includes(upstream.status)&&!/context|too long|too many/i.test(raw)){
+ if([400,422].includes(code)&&!/context|too long|too many/i.test(raw)){
  const step=OPTIONAL.find(([k])=>!stripped.has(k)&&body[k]!==undefined)
- if(step){stripped.add(step[0]);delete body[step[0]];emit({phase:'retrying',attempt:attempt+2,status:upstream.status});attempt--;continue}
+ if(step){stripped.add(step[0]);delete body[step[0]];emit({phase:'retrying',attempt:attempt+2,status:code});attempt--;continue}
  }
- if([400,413,422].includes(upstream.status)&&(upstream.status===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
+ if([400,413,422].includes(code)&&(code===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
  if(!job&&!begun)return res.status(413).json({error:'モデルの入力上限を超えました'})
  result.error='モデルの入力上限を超えたため、内容を省略せず生成を中止しました。長い入力に対応するモデルを選んでください。'
  break keys
  }
- result.error=explain(upstream.status,detail)
+ result.error=explain(code,detail)
  // 一時的な混雑・障害は同じキーで少し待って再試行（1日の上限到達は除く）
- if(TRANSIENT.includes(upstream.status)&&attempt<2&&!/per-day|daily/i.test(detail)){
- emit({phase:'retrying',attempt:attempt+2,status:upstream.status})
+ if(TRANSIENT.includes(code)&&attempt<2&&!/per-day|daily|PerDay|limit: 0|free_tier/i.test(detail)){
+ emit({phase:'retrying',attempt:attempt+2,status:code})
  await sleep(retryDelay(upstream,attempt))
  continue
  }
- if(!job&&!begun)return res.status(upstream.status).json({error:result.error})
- if([401,402,403,429,500,502,503,504].includes(upstream.status))continue keys
+ if(!job&&!begun)return res.status(code).json({error:result.error})
+ if([401,402,403,429,500,502,503,504].includes(code))continue keys
  break keys
  }
  delete result.error
@@ -522,13 +617,13 @@ module.exports=async(req,res)=>{
  // 切れ方の診断（画面の回答下に小さく表示）
  result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length}
  // Vercel：今回の消費（提供元の報告、無ければ料金表×トークン数）。クレジット制は利用後の残りも添える
- if(service==='vercel'){
+ if(service==='vercel'||service==='pollinations'){
  const p=verified?.price||{}
  const est=((spent.in-spent.cached)*(p.in||0)+spent.cached*(p.cache??p.in??0)+spent.out*(p.out||0))/1e6
  const cost=spent.cost||est
  if(cost>0||spent.in||spent.out)result.meta.cost={usd:Math.round(cost*1e7)/1e7,estimated:!spent.cost,in:spent.in,out:spent.out}
  }
- if((service==='vercel'||service==='deepseek')&&(spent.in||spent.out||result.content)){
+ if((service==='vercel'||service==='deepseek'||service==='pollinations')&&(spent.in||spent.out||result.content)){
  const b=await balanceOf(usedKey||pool[0])
  if(b)result.meta.balance=b
  }

@@ -395,3 +395,93 @@ test('動作確認(probe)は短い依頼を1回送り、結果の種類を返す
  assert.deepEqual([await probe('a/ok'),await probe('b/down'),await probe('c/gone')],['ok','down','gone'])
  assert.ok(sent.every(b=>b.max_tokens===16&&b.stream===false))
 })
+
+const geminiPricing='# pricing\n## A {#a}\n*[`gemini-free-flash`](/x)*\n<th>\nInput price\n</th>\n<th>\nFree of charge\n</th>\n## B {#b}\n*[`gemini-paid-pro`](/x)*\n<th>\nInput price\n</th>\n<th>\nNot available\n</th>\n'
+const geminiModels={models:[
+ {name:'models/gemini-free-flash-001',displayName:'Free Flash',outputTokenLimit:65536,supportedGenerationMethods:['generateContent'],thinking:true},
+ {name:'models/gemini-paid-pro',displayName:'Paid Pro',supportedGenerationMethods:['generateContent']},
+ {name:'models/gemini-free-flash-tts',displayName:'TTS',supportedGenerationMethods:['generateContent']},
+ {name:'models/gemma-9-it',displayName:'Gemma',supportedGenerationMethods:['generateContent']},
+ {name:'models/text-embedding-9',displayName:'Embed',supportedGenerationMethods:['embedContent']}]}
+function geminiMock(chat){
+ return (url,init)=>{
+ if(url.includes('ai.google.dev'))return new Response(geminiPricing)
+ if(url.includes('/v1beta/models'))return json(geminiModels)
+ return chat(url,init)
+ }
+}
+
+test('Gemini: 無料枠のある会話モデルだけを一覧に出す（版表記・Gemma 対応、TTS・有料専用を除く）',async()=>{
+ globalThis.__conetGeminiFree.time=0
+ mock(geminiMock(()=>json({})))
+ const r=await call({provider:'gmKey',catalog:true},freshKey())
+ assert.deepEqual(JSON.parse(r.out).models.map(m=>m.id),['gemini-free-flash-001','gemma-9-it'])
+ assert.ok(calls.some(c=>c.init.headers?.['x-goog-api-key']))
+})
+
+test('Gemini: OpenAI 互換の窓口へ送り、選んだ思考の量を reasoning_effort で伝える',async()=>{
+ globalThis.__conetGeminiFree.time=0
+ const sent=[]
+ mock(geminiMock((url,init)=>{sent.push({url,body:JSON.parse(init.body)});return stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]'])}))
+ const r=await call({provider:'gmKey',model:'gemini-free-flash-001',thinkLevel:'off',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(text(r.out),'やあ')
+ assert.ok(sent[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'))
+ assert.equal(sent[0].body.reasoning_effort,'none')
+})
+
+test('Gemini: 有料専用モデルは送信しない',async()=>{
+ globalThis.__conetGeminiFree.time=0
+ mock(geminiMock(()=>json({})))
+ const r=await call({provider:'gmKey',model:'gemini-paid-pro',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(r.code,422)
+})
+
+test('Gemini: 無効なキー（400 API_KEY_INVALID）はキーの問題として扱い、設定を外して送り直さない',async()=>{
+ globalThis.__conetGeminiFree.time=0
+ let posts=0
+ mock(geminiMock(()=>{posts++;return json([{error:{code:400,message:'API key not valid. Please pass a valid API key.',status:'INVALID_ARGUMENT'}}],400)}))
+ const r=await call({provider:'gmKey',model:'gemini-free-flash-001',thinkLevel:'low',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(posts,1)
+ assert.equal(r.code,401)
+ assert.ok(JSON.parse(r.out).error.includes('API key not valid'))
+})
+
+const pollModels={object:'list',data:[
+ {id:'p/free',title:'Free',category:'text',paid_only:false,input_modalities:['text'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],pricing:{currency:'pollen',promptTextTokens:'0',completionTextTokens:'0'},health:{status:'healthy'}},
+ {id:'p/quest',title:'Quest',category:'text',paid_only:false,input_modalities:['text','image'],output_modalities:['text'],supported_endpoints:['/v1/chat/completions'],supported_parameters:['reasoning_effort'],reasoning:true,pricing:{currency:'pollen',promptTextTokens:'0.000001',completionTextTokens:'0.000002'},health:{status:'healthy'}},
+ {id:'p/paid',title:'Paid',category:'text',paid_only:true,input_modalities:['text'],output_modalities:['text'],pricing:{currency:'pollen',promptTextTokens:'0.000003',completionTextTokens:'0.000015'},health:{status:'healthy'}},
+ {id:'p/down',title:'Down',category:'text',paid_only:false,input_modalities:['text'],output_modalities:['text'],pricing:{currency:'pollen',promptTextTokens:'0.0000001'},health:{status:'down'}},
+ {id:'community/x/priced',title:'Community',category:'text',community:true,paid_only:false,input_modalities:['text'],output_modalities:['text'],pricing:{currency:'pollen',promptTextTokens:'0.0000001'},health:{status:'healthy'}},
+ {id:'community/x/free',title:'Community free',category:'text',community:true,paid_only:false,input_modalities:['text'],output_modalities:['text'],pricing:{currency:'pollen'},health:{status:'healthy'}},
+ {id:'p/agent',title:'Agent',category:'text',agent:true,paid_only:false,input_modalities:['text'],output_modalities:['text'],pricing:{currency:'pollen'},health:{status:'healthy'}},
+ {id:'flux',category:'image',paid_only:false,input_modalities:['text'],output_modalities:['image'],pricing:{currency:'pollen'}}]}
+
+test('Pollinations: 完全無料と🌱無料クレジットのモデルだけを出し、有料専用・停止中・有料コミュニティ・エージェント・画像を除く',async()=>{
+ mock(()=>json(pollModels))
+ const r=await call({provider:'plKey',catalog:true},freshKey())
+ const models=JSON.parse(r.out).models
+ assert.deepEqual(models.map(m=>m.id+':'+m.credit),['p/free:free','p/quest:quest','community/x/free:free'])
+ assert.deepEqual(models[1].price,{in:1,out:2,cache:null})
+})
+
+test('Pollinations: 🌱モデルは料金表から今回の消費を推定し、利用後の残りを返す',async()=>{
+ const sent=[]
+ mock((url,init)=>{
+ if(url.endsWith('/v1/models'))return json(pollModels)
+ if(url.endsWith('/account/balance'))return json({balance:0.2412})
+ sent.push(JSON.parse(init.body))
+ return stream([{choices:[{delta:{content:'ok'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:1000,completion_tokens:500}},'[DONE]'])
+ })
+ const r=await call({provider:'plKey',model:'p/quest',thinkLevel:'low',messages:[{role:'user',content:'a'}]},freshKey())
+ const meta=events(r.out).find(e=>e.meta).meta
+ assert.equal(meta.cost.usd,0.002)
+ assert.equal(meta.balance.amount,0.2412)
+ assert.equal(sent[0].reasoning_effort,'low')
+ assert.deepEqual(sent[0].stream_options,{include_usage:true})
+})
+
+test('Pollinations: 有料専用モデルは送信しない',async()=>{
+ mock(()=>json(pollModels))
+ const r=await call({provider:'plKey',model:'p/paid',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(r.code,422)
+})

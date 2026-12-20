@@ -63,6 +63,10 @@ pre button:hover{background:#ffffff20}
 <h4>NVIDIA</h4><div id=nvList></div><div class=row><button onclick="addKey('nvKey')">＋ キー追加</button><a href=https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <h4>OrcaRouter</h4><div id=ocList></div><div class=row><button onclick="addKey('ocKey')">＋ キー追加</button><a href=https://www.orcarouter.ai/ja/models/orcarouter/free target=_blank rel=noreferrer>公式サイト ↗</a></div>
 <p>NVIDIAとOrcaRouterは、認証に加えて短いテスト応答まで確認します。NVIDIAは無料枠（回数制限あり）で使える会話モデルだけを一覧に出します。OpenRouterの無料モデルが「404」になる場合は、OpenRouterの Settings → Privacy で無料モデル向けのデータ方針を許可してください。各自のキーを登録してください。履歴と設定はこのブラウザ内で共通です。</p>
+<h4>Gemini（Google AI Studio）・ 無料枠</h4><div id=gmList></div><div class=row><button onclick="addKey('gmKey')">＋ キー追加</button><a href=https://aistudio.google.com/api-keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<p>Gemini は無料枠のあるモデルだけを一覧に出します（Googleの料金ページで毎日確認）。請求先アカウント（Billing）を設定していないキーなら料金はかかりません。無料枠には1分・1日あたりの回数制限があり、送った内容はGoogleのサービス改善に使われることがあります。</p>
+<h4>Pollinations ・ 無料・🌱無料クレジット</h4><div id=plList></div><div class=row><button onclick="addKey('plKey')">＋ キー追加</button><a href=https://enter.pollinations.ai/keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<p>Pollinations は「完全無料」と「🌱 無料クレジット（クエストで無料でもらえるクレジット）で使える」モデルだけを表示し、有料クレジット専用のモデルは出しません。完全無料のモデルもクレジット残高がプラスである必要があります。🌱のモデルは料金表のとおりクレジットを消費し、回答の下に今回の消費と残りを表示します。コミュニティ運営のモデルは第三者のサーバーを通るため、個人情報を送らないでください。</p>
 <h4>Vercel AI Gateway ・ クレジット消費</h4><div id=vgList></div><div class=row><button onclick="addKey('vgKey')">＋ キー追加</button><a href=https://vercel.com/ai-gateway target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Vercel AI Gateway は、モデルごとの料金でクレジットを消費します（Vercelの無料クレジットでも使えます）。モデル一覧には100万トークンあたりの料金と「無料クレジット可／有料クレジットのみ」を表示します（キー登録後に判定）。回答の下に今回の消費と利用後の残りクレジットを表示します。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
@@ -559,4 +563,4 @@ main #tabs:after{content:'';flex:100 1 0}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
 </style>
-<script src="/app.js?v=45"></script><script src="/computer.js?v=37"></script></html>
+<script src="/app.js?v=46"></script><script src="/computer.js?v=37"></script></html>
