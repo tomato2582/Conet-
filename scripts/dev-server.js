@@ -14,7 +14,10 @@ if(mock){
  {id:'mock/busy:free',name:'Mock Busy (429→OK)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
  {id:'mock/overthinker:free',name:'Mock Overthinker (thinks until cap)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning'],top_provider:{max_completion_tokens:20}},
  {id:'mock/coder:free',name:'Mock Coder (stops at cap like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:20}},
- {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
+ {id:'mock/policy:free',name:'Mock Policy (404)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/long:free',name:'Mock Long (slow long answer)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/degraded:free',name:'Mock Degraded (400 DEGRADED)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
+ {id:'mock/gone:free',name:'Mock Gone (404 page not found)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
  let busy=0,vgSpent=0
  global.fetch=async(url,init={})=>{
@@ -33,6 +36,8 @@ if(mock){
  if(u.endsWith('/user/balance'))return json({is_available:true,balance_infos:[{currency:'USD',total_balance:'9.87'}]})
  if(!u.endsWith('/chat/completions'))return json({},404)
  const body=JSON.parse(init.body)
+ if(body.model==='mock/degraded:free')return json({detail:"Function id 'mock': DEGRADED function cannot be invoked"},400)
+ if(body.model==='mock/gone:free')return new Response('404 page not found',{status:404})
  if(!body.stream)return json({choices:[{message:{content:'OK'}}]})
  if(body.model==='mock/policy:free')return json({error:{message:'No endpoints found matching your data policy (Free model publication)'}},404)
  if(body.model==='mock/busy:free'&&busy++%2===0)return json({error:{message:'Provider returned error: rate limited upstream'}},429)
@@ -59,6 +64,11 @@ if(mock){
  if(body.model==='mock/coder:free'){
  for(const t of ['コードです。\n\n```python\n','def a():\n','    return 1\n','```\n\n次も：\n```js\n','const x = 1\n','for (let i = 0; i < 3; i++) {\n','  console.log(i)\n'])
  {send({choices:[{delta:{content:t}}]});await wait(600)}
+ send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
+ }
+ if(body.model==='mock/long:free'){
+ for(let i=1;i<=80;i++){send({choices:[{delta:{content:i+'行目：長い回答のテストです。スクロールの追従を確認します。\n\n'}}]});await wait(120)}
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }

@@ -20,6 +20,24 @@ const priceText=m=>m.price?'入力'+usd(m.price.in)+'・出力'+usd(m.price.out)
 const creditText=m=>m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
 const money=b=>b?(b.currency==='CNY'?'¥':'$')+b.amount.toFixed(Math.abs(b.amount)<100?4:2)+(b.currency&&!['USD','CNY'].includes(b.currency)?' '+b.currency:''):''
 const uid=m=>m.provider+'|'+m.id
+// 呼び出せなかった（gone・3日）／提供元で一時停止中だった（down・1時間）モデルを覚えて一覧に表示する
+const BROKEN_TTL={gone:3*864e5,down:36e5}
+let broken={};try{broken=JSON.parse(localStorage.conetBroken||'{}')||{}}catch{}
+function brokenOf(m){const b=m&&broken[uid(m)];return b&&b.until>Date.now()?b.kind:''}
+function markBroken(provider,id,kind){
+ if(!provider||!id)return
+ const k=provider+'|'+id
+ if(kind==='gone'||kind==='down')broken[k]={kind,until:Date.now()+BROKEN_TTL[kind]}
+ else if(!broken[k])return
+ else delete broken[k]
+ for(const [x,v] of Object.entries(broken))if(!(v?.until>Date.now()))delete broken[x]
+ try{localStorage.conetBroken=JSON.stringify(broken)}catch{}
+}
+const brokenText=m=>({gone:'⚠ 呼び出し不可',down:'⏸ 一時停止中'})[brokenOf(m)]||''
+// 生成中に最新へ追従するか：上へスクロールしたら止め、最下部まで戻したら再開する
+let stick=true,touching=false,lastTop=0
+const following=()=>stick&&!touching
+function toEnd(){stick=true;wrap.scrollTop=wrap.scrollHeight;lastTop=wrap.scrollTop}
 let choices=JSON.parse(localStorage.conetModels||'[]'),draft=[],source='orKey',vault={},requestNumber=0
 choices=choices.filter(m=>{
  if(m.provider==='dsKey')return ['deepseek-flash','deepseek-v4-pro'].includes(m.id)
@@ -130,7 +148,7 @@ model.onclick=()=>{
  heading.textContent=groupTitle(k);group.append(heading)
  for(const m of members){
  const row=document.createElement('button'),selected=uid(m)===model.value
- row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(m.provider==='vgKey'?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
+ row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(m.provider==='vgKey'?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
  if(members.some(other=>other!==m&&shortName(other)===shortName(m)))row.textContent+=' · '+m.id
  if(selected)focusRow=row
  row.onclick=()=>{model.value=uid(m);localStorage.conetSelected=model.value;paintSelection();modelMenu.close();refresh()}
@@ -167,7 +185,7 @@ function drawModels(){
  }
  for(const m of draft.slice().sort(compareModels)){
  const b=document.createElement('button')
- b.textContent=names[m.provider]+' / '+shortName(m)+(m.unavailable?'（現在利用不可）':'')+'  −'
+ b.textContent=names[m.provider]+' / '+shortName(m)+(m.unavailable?'（現在利用不可）':'')+(brokenText(m)?'（'+brokenText(m)+'）':'')+'  −'
  b.onclick=()=>change(m);picked.append(b)
  }
  const query=findModel.value.trim().toLowerCase()
@@ -179,7 +197,8 @@ function drawModels(){
  row.className='modelRow'
  const on=draft.some(d=>uid(d)===uid(m))
  label.textContent=shortName(m)
- info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'?creditText(m)+' ・ '+priceText(m):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')
+ info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'?creditText(m)+' ・ '+priceText(m):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
+ if(brokenOf(m))row.classList.add('broken')
  b.textContent=on?'−':'＋';b.className=on?'minus':''
  b.ariaLabel=m.id+(on?'を解除':'を追加')
  b.onclick=()=>change(m)
@@ -227,6 +246,36 @@ for(const [k,label] of Object.entries(names)){
  services.append(b)
 }
 findModel.oninput=drawModels
+// 選択中のモデルに短い依頼を1回ずつ送り、呼び出せるかを確かめる
+probeModels.onclick=async()=>{
+ const targets=draft.filter(m=>m.provider!=='dsKey')
+ if(!targets.length){loadInfo.textContent='確認するモデルがありません（DeepSeek公式は対象外です）';return}
+ probeModels.disabled=true
+ const tally={ok:0,gone:0,down:0,other:0}
+ try{
+ for(const [i,m] of targets.entries()){
+ loadInfo.textContent='動作確認中 '+(i+1)+' / '+targets.length+' ・ '+shortName(m)
+ const key=formKeys(providers[m.provider][0])[0]||keys(m.provider)[0]
+ let kind='other'
+ if(key){
+ try{
+ const r=await fetch('/api/chat',{method:'POST',headers:{'X-Conet-Browser':browserId,'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({provider:m.provider,model:m.id,probe:true,messages:[{role:'user',content:'Reply OK'}]})})
+ kind=r.ok?(await r.json()).kind:r.status===422?'gone':'other'
+ }catch{}
+ if(['ok','gone','down'].includes(kind))markBroken(m.provider,m.id,kind==='ok'?'':kind)
+ }
+ tally[kind in tally?kind:'other']++
+ drawModels()
+ if(i<targets.length-1)await new Promise(ok=>setTimeout(ok,1500))
+ }
+ }finally{probeModels.disabled=false}
+ loadInfo.textContent='動作確認 '+targets.length+'件：使える '+tally.ok+' ・ 呼び出し不可 '+tally.gone+' ・ 一時停止中 '+tally.down+(tally.other?' ・ 判定できず '+tally.other+'（混雑・キー未登録など）':'')
+ if(tally.gone){
+ const drop=document.createElement('button');drop.type='button';drop.textContent='呼び出し不可のモデルを選択から外す'
+ drop.onclick=()=>{draft=draft.filter(m=>brokenOf(m)!=='gone');drop.remove();drawModels()}
+ loadInfo.append(drop)
+ }
+}
 reloadModels.onclick=loadModels
 function record(value){
  return new Promise((resolve,reject)=>{
@@ -996,7 +1045,7 @@ function paintStages(view,m){
 function paintLive(m){
  const view=liveNodes.get(m)
  if(!view?.el.isConnected)return
- const follow=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<95
+ const follow=following()
  if(m.reasoning){
  view.thought.hidden=false
  if(view.rlen!==m.reasoning.length){
@@ -1015,7 +1064,7 @@ function paintLive(m){
  }
  paintStages(view,m)
  view.status.textContent=progressLabel(m)
- if(follow)wrap.scrollTop=wrap.scrollHeight
+ if(follow)toEnd()
 }
 function mountLive(el,m){
  const line=document.createElement('div'),stages=document.createElement('span'),status=document.createElement('span'),body=document.createElement('div')
@@ -1048,6 +1097,7 @@ async function consume(response,m){
  const e=JSON.parse(raw)
  lastUpdate.set(m,Date.now())
  if(e.error)error=typeof e.error==='string'?e.error:'モデルが応答できませんでした'
+ if(e.unavailable)markBroken(m.service||provider(),m.model||active()?.id,e.unavailable)
  if(e.usage)m.usage=e.usage
  if(e.meta)m.meta=e.meta
  const d=e.choices?.[0]?.delta
@@ -1072,12 +1122,14 @@ async function consume(response,m){
  }
  if(!done)throw Error('回答の受信が途切れました')
  if(error||!m.content)m.problem=error||'回答を取得できませんでした'
+ if(m.content)markBroken(m.service||provider(),m.model||active()?.id,'')
 }
 function complete(chat,m,result){
  if(result){
  m.content=result.content||m.content||''
  m.problem=result.error
  m.usage=result.usage
+ if(result.unavailable||result.content)markBroken(m.service,m.model,result.unavailable||'')
  if(result.reasoning)m.reasoning=result.reasoning
  if(result.thinkMs)m.thinkMs=result.thinkMs
  if(result.meta)m.meta=result.meta
@@ -1096,9 +1148,9 @@ function complete(chat,m,result){
  persist()
  const view=liveNodes.get(m)
  if(current===chat&&view?.el.isConnected){
- const follow=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<95
+ const follow=following()
  render(view.el,m)
- if(follow)wrap.scrollTop=wrap.scrollHeight
+ if(follow)toEnd()
  }
  refresh()
  autoExtend(chat,m)
@@ -1434,7 +1486,7 @@ function bindScale(slider,output,less,more,reset,key){
  display()
 }
 function applyView(){
- const bottom=wrap.scrollHeight-wrap.clientHeight-wrap.scrollTop<90
+ const bottom=following()&&wrap.scrollHeight-wrap.clientHeight-wrap.scrollTop<90
  const style=document.body.style
  style.setProperty('--tools-scale',toolsScale.value/100)
  // The transcript is inside the scaled main area. Cancel its parent zoom.
@@ -1513,7 +1565,7 @@ function persist(){
  try{localStorage.conet=JSON.stringify(chats);return true}
  catch{notice.textContent='保存容量が足りません。履歴を整理してください。';return false}
 }
-function bubble(m){let el=document.createElement('div');el.className=m.role;render(el,m);feed.append(el);wrap.scrollTop=wrap.scrollHeight;return el}
+function bubble(m){let el=document.createElement('div');el.className=m.role;render(el,m);feed.append(el);toEnd();return el}
 function openChat(c=[]){
  if(busy){notice.textContent='回答を停止してから切り替えてください';return}
  const controls=c.length?null:{buttons:selectedRules()}
@@ -1623,7 +1675,7 @@ function layoutComposer(){
  const viewport=window.visualViewport
  const height=viewport?.height||window.innerHeight
  if(!height)return
- const bottom=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<90
+ const bottom=following()&&wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<90
  const body=document.body
  body.style.setProperty('--view-height',height+'px')
  body.style.setProperty('--view-top',Math.max(0,viewport?.offsetTop||0)+'px')
@@ -1659,7 +1711,16 @@ q.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.
 // 上にスクロールして読んでいる時だけ「最新へ」ボタンを出す
 const toBottom=document.createElement('button')
 toBottom.id='toBottom';toBottom.type='button';toBottom.hidden=true;toBottom.textContent='↓ 最新へ';toBottom.ariaLabel='最新のメッセージへ移動'
-toBottom.onclick=()=>wrap.scrollTo({top:wrap.scrollHeight,behavior:'smooth'})
+toBottom.onclick=()=>{stick=true;wrap.scrollTo({top:wrap.scrollHeight,behavior:'smooth'})}
+wrap.addEventListener('scroll',()=>{
+ if(wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<30)stick=true
+ else if(wrap.scrollTop<lastTop-4)stick=false
+ lastTop=wrap.scrollTop
+},{passive:true})
+wrap.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})
+wrap.addEventListener('keydown',e=>{if(['ArrowUp','PageUp','Home'].includes(e.key))stick=false})
+wrap.addEventListener('touchstart',()=>{touching=true},{passive:true})
+for(const type of ['touchend','touchcancel'])wrap.addEventListener(type,()=>{touching=false},{passive:true})
 wrap.append(toBottom)
 const updateBottom=()=>{toBottom.hidden=!feed.childElementCount||wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<240}
 wrap.addEventListener('scroll',updateBottom,{passive:true})
@@ -1671,7 +1732,7 @@ function modelError(code){
 // サーバーが返す詳しい理由（{error}）があれば優先して表示する
 async function errorText(r,modelName){
  let detail=''
- try{const j=await r.clone().json();if(typeof j?.error==='string')detail=j.error}catch{}
+ try{const j=await r.clone().json();if(typeof j?.error==='string')detail=j.error;if(j?.unavailable)markBroken(provider(),modelName,j.unavailable)}catch{}
  if(detail.startsWith(modelName))return detail
  return modelName+' ('+r.status+') '+(detail||modelError(r.status))
 }
@@ -1850,8 +1911,8 @@ async function submitChat(random){
  if(paid&&!reply.job&&usage)reply.cost=cost(usage,modelName,start)
  saveTurn(user,reply,idx)
  moveDraft()
- const near=wrap.scrollHeight-wrap.scrollTop-wrap.clientHeight<110
- render(out,reply);if(near)wrap.scrollTop=wrap.scrollHeight
+ const near=following()
+ render(out,reply);if(near)toEnd()
  autoExtend(current,reply)
  }else{
  if(reply.planCost)notice.textContent+=' ／ 検索語作成 ・ '+reply.planCost

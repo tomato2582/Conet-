@@ -352,3 +352,46 @@ test('400 が続くときは任意の指定を1つずつ外して送り直す',a
  assert.ok(sent[2].reasoning===undefined&&sent[2].stream_options===undefined&&sent[2].max_tokens===4096)
  assert.equal(text(r.out),'ok')
 })
+
+test('NVIDIA: DEGRADED（提供元で停止中）は設定を外して送り直さず、一時停止中として返す',async()=>{
+ let posts=0
+ mock((url)=>{
+ if(url.endsWith('/models'))return json({data:[{id:'nvidia/nemotron-3-ultra-550b-a55b'}]})
+ posts++
+ return json({detail:"Function id '948fe171': DEGRADED function cannot be invoked"},400)
+ })
+ const r=await call({provider:'nvKey',model:'nvidia/nemotron-3-ultra-550b-a55b',think:true,messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(posts,1)
+ const j=JSON.parse(r.out)
+ assert.equal(j.unavailable,'down')
+ assert.ok(j.error.includes('一時停止中')&&!j.error.includes('入力形式'))
+})
+
+test('NVIDIA: 一覧にあるが 404 で呼び出せないモデルは「呼び出し不可」として返す',async()=>{
+ mock((url)=>url.endsWith('/models')?json({data:[{id:'perplexity-ai/pplx-decider-v1.3'}]}):new Response('404 page not found',{status:404}))
+ const r=await call({provider:'nvKey',model:'perplexity-ai/pplx-decider-v1.3',messages:[{role:'user',content:'a'}]},freshKey())
+ const j=JSON.parse(r.out)
+ assert.equal(r.code,404)
+ assert.equal(j.unavailable,'gone')
+ assert.ok(j.error.includes('呼び出し不可'))
+})
+
+test('OpenRouter 404（データ方針）は「呼び出し不可」扱いにしない',async()=>{
+ mock((url)=>url.includes('/models')?json(orModels):json({error:{message:'No endpoints found matching your data policy'}},404))
+ const r=await call({provider:'orKey',model:'meta/llama-free:free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(JSON.parse(r.out).unavailable,undefined)
+})
+
+test('動作確認(probe)は短い依頼を1回送り、結果の種類を返す',async()=>{
+ const sent=[]
+ mock((url,init)=>{
+ if(url.endsWith('/models'))return json({data:[{id:'a/ok'},{id:'b/down'},{id:'c/gone'}]})
+ const b=JSON.parse(init.body);sent.push(b)
+ if(b.model==='b/down')return json({detail:'DEGRADED function cannot be invoked'},400)
+ if(b.model==='c/gone')return new Response('404 page not found',{status:404})
+ return json({choices:[{message:{content:'OK'}}]})
+ })
+ const key=freshKey(),probe=model=>call({provider:'nvKey',model,probe:true,messages:[{role:'user',content:'Reply OK'}]},key).then(r=>JSON.parse(r.out).kind)
+ assert.deepEqual([await probe('a/ok'),await probe('b/down'),await probe('c/gone')],['ok','down','gone'])
+ assert.ok(sent.every(b=>b.max_tokens===16&&b.stream===false))
+})

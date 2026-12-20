@@ -42,6 +42,12 @@ module.exports=async(req,res)=>{
  const deep=['deepseek-flash','deepseek-v4-pro']
  // OpenRouter 推奨のアプリ識別ヘッダー（混雑時の扱いや統計に使われる）
  const appHeaders=free?{'HTTP-Referer':'https://conet-panda.vercel.app','X-Title':'Conet'}:{}
+ // 設定では直らない失敗：一覧にあるが呼び出せない（gone）／提供元で一時停止中（down）
+ function kindOf(status,raw=''){
+ if(/DEGRADED function|function cannot be invoked|function (?:is )?(?:not ready|inactive|unavailable)|no (?:healthy|available) (?:instances|workers|replicas)/i.test(raw))return 'down'
+ if(status===404&&!(free&&/data policy|privacy|guardrail|no endpoints/i.test(raw)))return 'gone'
+ return ''
+ }
  // NVIDIA API Catalog の /models には料金・入出力形式の情報が無いため、ID から会話用でないモデルを除外する
  const nvidiaSkip=/(embed|rerank|retriev|guard|safety|reward|moderation|parse|ocr|clip|asr|tts|whisper|parakeet|canary|riva|deplot|kosmos|flux|diffusion|sdxl|bge|grounding|detector|segment|esm2|molmim|diffdock|genmol|alphafold|openfold|proteinmpnn|evo2|maisi|vista3d|audio2face|fourcastnet|corrdiff)/i
  const nvidiaVision=/(?:^|[\/_.-])(?:vl|vlm|vila|neva)(?:$|[\/_.-])|vision|multimodal|llama-4|gemma-[34]|cosmos-reason|kimi-k2[.]5/i
@@ -178,6 +184,15 @@ module.exports=async(req,res)=>{
  if(!check&&(model==='orcarouter/free'||model==='deepseek-v4-pro'||verified&&!verified.unlisted&&verified.image!==true)&&messages.some(m=>typeof m?.content!=='string'))return res.status(400).end()
  const options={redirect:'error',headers:{...appHeaders,Authorization:req.headers.authorization,'Content-Type':'application/json'}}
  try{
+ // 動作確認：短い依頼を1回だけ送り、呼び出せるかを返す
+ if(req.body.probe===true){
+ try{
+ const p=await fetch(base+'/chat/completions',{...options,method:'POST',body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}),signal:AbortSignal.timeout(40000)})
+ const raw=p.ok?'':await p.text().catch(()=>'')
+ if([401,403].includes(p.status))return res.json({status:p.status,kind:'key',detail:upstreamMessage(raw)})
+ return res.json({status:p.status,kind:p.ok?'ok':kindOf(p.status,raw)||(TRANSIENT.includes(p.status)?'busy':'error'),detail:upstreamMessage(raw)})
+ }catch{return res.json({status:0,kind:'busy',detail:'応答がありませんでした'})}
+ }
  if(check&&service==='orca'){
  const probe={model,messages:[{role:'user',content:'Reply OK'}],stream:false,max_tokens:16}
  const r=await fetch(base+'/chat/completions',{...options,method:'POST',body:JSON.stringify(probe),signal:AbortSignal.timeout(45000)})
@@ -252,7 +267,9 @@ module.exports=async(req,res)=>{
  saveResult=result=>put(folder+job+'.json',JSON.stringify({...result,time:Date.now()}),{access:'private',addRandomSuffix:false,contentType:'application/json'})
  }
  const pool=[req.headers.authorization,...(job?req.body.extra||[]:[]).map(k=>'Bearer '+k)]
- function explain(code,detail=''){
+ function explain(code,detail='',kind=''){
+ if(kind==='down')return model+' (一時停止中・'+code+') 提供元でこのモデルが一時的に停止しています（不調・メンテナンス中）。設定の問題ではありません。時間をおくか、別のモデルを選んでください'+(detail?'　詳細: '+detail:'')
+ if(kind==='gone')return model+' (呼び出し不可・'+code+') このモデルは一覧に載っていますが、現在APIから呼び出せません（未公開・提供終了・準備中など）。設定の問題ではないため、別のモデルを選んでください'+(detail?'　詳細: '+detail:'')
  const note={400:'モデルが入力形式や設定を受け付けませんでした',401:'APIキーが無効です',402:'残高またはアカウントの利用条件を確認してください',403:'利用権限またはデータ設定を確認してください',404:'利用可能な接続先がありません。配信状況やプライバシー設定を確認してください',408:'提供元の応答が時間内に始まりませんでした',413:'入力上限を超えました',429:'利用上限または混雑です。時間をおいて再試行してください',500:'提供元の内部エラーです',502:'提供元の応答エラーです',503:'モデルが一時的に利用できません',504:'提供元の応答がタイムアウトしました'}[code]
  let hint=''
  if(free&&code===404&&/data policy|privacy|guardrail|no endpoints/i.test(detail))hint='　OpenRouter の Settings → Privacy で無料モデル向けのデータ方針を許可すると使える場合があります。'
@@ -410,6 +427,13 @@ module.exports=async(req,res)=>{
  if(!upstream.ok){
  const raw=await upstream.text().catch(()=>'')
  const detail=upstreamMessage(raw)
+ const kind=kindOf(upstream.status,raw)
+ // 呼び出せない・停止中のモデルは、設定を外しても別のキーでも直らないので、すぐ知らせる
+ if(kind){
+ result.error=explain(upstream.status,detail,kind);result.unavailable=kind
+ if(!job&&!begun)return res.status(upstream.status).json({error:result.error,unavailable:kind})
+ break keys
+ }
  // 思考の指定（オフ・量）を受け付けないモデルは、指定を外して1度だけ送り直す
  // 400/422（入力上限以外）は、任意の指定を1つずつ外して送り直す（思考の指定 → 使用量の要求 → 最大出力 → 思考切替）
  if([400,422].includes(upstream.status)&&!/context|too long|too many/i.test(raw)){
@@ -509,7 +533,7 @@ module.exports=async(req,res)=>{
  if(b)result.meta.balance=b
  }
  emit({meta:result.meta})
- if(result.error)emit({error:result.error})
+ if(result.error)emit({error:result.error,...(result.unavailable?{unavailable:result.unavailable}:{})})
  emit('[DONE]')
  if(live&&!res.destroyed&&!res.writableEnded)res.end()
  if(saveResult)await saveResult(result)

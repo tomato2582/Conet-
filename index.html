@@ -79,13 +79,13 @@ pre button:hover{background:#ffffff20}
 <p>モデルごとに「思考」「上限」「長さ」を設定できます。「思考」は考える過程の量で、共通設定のままなら今までどおりです。思考が長いモデル（LFMなど）は「少なめ」がおすすめです（オフにできないモデルは自動で指定を外します）。思考だけで1回の上限に達したときは、考えた内容を渡して回答を自動で作り直します。「長さ」を選ぶと、AIに回答の文字数の目安を伝えます（初期設定は指示しない）。</p><div id=modelLimits></div>
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
-<div class=row><h4 id=countModels>使用中</h4><button id=reloadModels class=end>↻ 一覧を更新</button></div>
+<div class=row><h4 id=countModels>使用中</h4><button id=probeModels class=end title="選択中のモデルに短い依頼を1回ずつ送って、呼び出せるか確かめます">✓ 動作確認</button><button id=reloadModels>↻ 一覧を更新</button></div>
 <div id=picked></div>
 <div id=services></div>
 <input type=search id=findModel placeholder="モデル名・IDで絞り込み" aria-label="モデルを検索">
 <div id=loadInfo role=status></div>
 <small>総合性能の目安順 · 公開評価のないモデルと自動選択は末尾に表示</small><div id=results></div>
-<p>＋で追加、−で解除して保存。DeepSeek公式のFlash・V4 Proのみ有料です。ほかのサービスは無料モデルのみ表示します。送信時にも再確認します。料金情報のないモデルは表示されない場合があります。無料枠には利用制限があります。</p>
+<p>＋で追加、−で解除して保存。DeepSeek公式のFlash・V4 Proのみ有料です。ほかのサービスは無料モデルのみ表示します。送信時にも再確認します。「✓ 動作確認」で選択中のモデルが呼び出せるか確かめられます（短い依頼を1回ずつ送るため、無料枠を少し使います）。一覧に載っていても呼び出せないモデルは「⚠ 呼び出し不可」、提供元で一時停止中のモデルは「⏸ 一時停止中」と表示します。料金情報のないモデルは表示されない場合があります。無料枠には利用制限があります。</p>
 </div>
 <div>
 <p>見た目には文字・記号・絵文字を、概要には会話に加えるルールを書きます。保存後、入力欄の上で複数選べます。もう一度押すと解除できます。</p><p>会話の送信時には毎回、未選択を含む全ボタンの名前・説明・選択状態をAIに送ります。追加ルールとして使うのは選択中のボタンだけです。</p>
@@ -557,5 +557,6 @@ main #tabs:after{content:'';flex:100 1 0}
 #toBottom[hidden]{display:none}
 .messageActions .regen{color:#176858}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
+.modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
 </style>
-<script src="/app.js?v=43"></script><script src="/computer.js?v=37"></script></html>
+<script src="/app.js?v=45"></script><script src="/computer.js?v=37"></script></html>
