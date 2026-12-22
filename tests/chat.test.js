@@ -485,3 +485,88 @@ test('Pollinations: 有料専用モデルは送信しない',async()=>{
  const r=await call({provider:'plKey',model:'p/paid',messages:[{role:'user',content:'a'}]},freshKey())
  assert.equal(r.code,422)
 })
+
+// ---- v47 ----
+const freeModel=(id,extra={})=>({id,name:id,pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning'],...extra})
+const done=[{choices:[{delta:{content:'OK'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:50}},'[DONE]']
+
+test('思考をオフにできないモデル（reasoning.mandatory）には、オフを一度も送らない',async()=>{
+ const sent=[]
+ mock((url,init)=>{
+ if(url.includes('/models'))return json({data:[freeModel('liquid/lfm-3:free',{reasoning:{mandatory:true}})]})
+ sent.push(JSON.parse(init.body));return stream(done)
+ })
+ const key=freshKey(),ask=x=>call({provider:'orKey',model:'liquid/lfm-3:free',messages:[{role:'user',content:'a'}],...x},key)
+ await ask({think:false});await ask({think:true,thinkLevel:'off'});await ask({think:true})
+ assert.deepEqual(sent.map(b=>b.reasoning),[undefined,undefined,{enabled:true}])
+ const list=await call({provider:'orKey',catalog:true},freshKey())
+ assert.equal(JSON.parse(list.out).models[0].must,true)
+})
+
+test('使用量が途中で何度も届いても、最後の値だけを数える',async()=>{
+ mock(url=>url.includes('/models')?json({data:[freeModel('a/b:free')]}):stream([...[10,20,30].map(t=>({choices:[{delta:{content:'a'}}],usage:{prompt_tokens:1000,completion_tokens:t}})),{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ const usage=events(r.out).filter(e=>e.usage).at(-1).usage
+ assert.equal(usage.prompt_tokens,1000);assert.equal(usage.completion_tokens,30)
+})
+
+test('自動継続したときの使用量は、すべての回の合計になる',async()=>{
+ let i=0
+ mock(url=>url.includes('/models')?json({data:[freeModel('a/b:free')]}):stream([{choices:[{delta:{content:'本文'+i+'。'.repeat(220)}}]},{choices:[{delta:{},finish_reason:i++?'stop':'length'}],usage:{prompt_tokens:100,completion_tokens:50}},'[DONE]']))
+ const r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ const usage=events(r.out).filter(e=>e.usage).at(-1).usage
+ assert.equal(usage.prompt_tokens,200);assert.equal(usage.completion_tokens,100)
+})
+
+test('本文の前に流れてきた一時的なエラーは再試行し、本文の後なら再試行しない',async()=>{
+ let n=0
+ const bad={error:{code:502,message:'Provider returned error'},choices:[{delta:{content:''},finish_reason:'error'}]}
+ mock(url=>url.includes('/models')?json({data:[freeModel('a/b:free')]}):stream(n++?done:[bad]))
+ let r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(n,2);assert.equal(text(r.out),'OK');assert.ok(!events(r.out).some(e=>e.error))
+ n=0
+ mock(url=>{if(url.includes('/models'))return json({data:[freeModel('a/b:free')]});n++;return stream([{choices:[{delta:{content:'途中'}}]},bad])})
+ r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(n,1);assert.equal(text(r.out),'途中');assert.match(events(r.out).find(e=>e.error).error,/502/)
+})
+
+test('ストリームのエラーが続くときは3回で止め、理由を返す',async()=>{
+ let n=0
+ mock(url=>{if(url.includes('/models'))return json({data:[freeModel('a/b:free')]});n++;return stream([{error:{code:429,message:'rate limited upstream'}}])})
+ const r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(n,3);assert.match(events(r.out).find(e=>e.error).error,/429/)
+})
+
+test('壊れた1行があっても、前後の本文を失わない',async()=>{
+ mock(url=>url.includes('/models')?json({data:[freeModel('a/b:free')]}):stream([{choices:[{delta:{content:'前半'}}]},'{broken',{choices:[{delta:{content:'後半'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'a/b:free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(text(r.out),'前半後半');assert.ok(!events(r.out).some(e=>e.error))
+})
+
+test('maxRounds で自動継続の回数を減らせる',async()=>{
+ for(const [maxRounds,expected] of [[0,1],[2,3],[99,5]]){
+ let n=0
+ mock(url=>{if(url.includes('/models'))return json({data:[freeModel('a/b:free')]});return stream([{choices:[{delta:{content:'本文'+(n++)+'。'.repeat(220)}}]},{choices:[{delta:{},finish_reason:'length'}]},'[DONE]'])})
+ await call({provider:'orKey',model:'a/b:free',maxRounds,messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(n,expected)
+ }
+})
+
+test('自動選択（openrouter/free）は、実際に答えたモデルを meta で知らせる',async()=>{
+ mock(url=>url.includes('/models')?json({data:[freeModel('openrouter/free')]}):stream([{model:'z-ai/glm-5.3:free',choices:[{delta:{content:'OK'},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'orKey',model:'openrouter/free',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(events(r.out).find(e=>e.meta).meta.model,'z-ai/glm-5.3:free')
+})
+
+test('Gemini: -preview の付いた無料モデルも一覧に出し、地域の制限はキーの問題と区別する',async()=>{
+ const page='# pricing\n## Gemini 3 Flash Preview {#x}\n*[`gemini-3-flash-preview`](/x)*\n<th>\nInput price\n</th>\n<th>\nFree of charge\n</th>\n'
+ globalThis.__conetGeminiFree.ids=null
+ mock(url=>url.includes('ai.google.dev')?new Response(page):json({models:[{name:'models/gemini-3-flash-preview',displayName:'Gemini 3 Flash Preview',supportedGenerationMethods:['generateContent']}]}))
+ let r=await call({provider:'gmKey',catalog:true},freshKey())
+ assert.deepEqual(JSON.parse(r.out).models.map(m=>m.id),['gemini-3-flash-preview'])
+ globalThis.__conetGeminiFree.ids=null
+ mock(url=>url.includes('ai.google.dev')?new Response(page):json({error:{code:400,message:'User location is not supported for the API use.'}},400))
+ r=await call({provider:'gmKey',catalog:true},freshKey())
+ assert.equal(r.code,400);assert.match(JSON.parse(r.out).error,/地域/)
+ globalThis.__conetGeminiFree.ids=null
+})

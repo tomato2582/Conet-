@@ -169,7 +169,7 @@ module.exports=async(req,res)=>{
  async function listModels(){
  const cached=catalogCache.get(cacheKey)
  if(!req.body.catalog&&!check&&cached&&Date.now()-cached.time<CATALOG_FRESH)return {items:cached.items}
- let status=502
+ let status=502,detail=''
  for(let attempt=0;attempt<3;attempt++){
  let r=null
  try{
@@ -182,13 +182,16 @@ module.exports=async(req,res)=>{
  if(r.ok){
  const items=((await r.json()).models||[]).filter(x=>Array.isArray(x.supportedGenerationMethods)&&x.supportedGenerationMethods.includes('generateContent')).map(x=>{
  const id=String(x.name||'').replace(/^models\//,'')
- return {id,name:x.displayName||id,free:free.has(geminiBase(id))||/^gemma-/.test(id),gemini:true,thinking:x.thinking===true,out:Number(x.outputTokenLimit)||undefined}
+ return {id,name:x.displayName||id,free:free.has(id)||free.has(geminiBase(id))||/^gemma-/.test(id),gemini:true,thinking:x.thinking===true,out:Number(x.outputTokenLimit)||undefined}
  })
  catalogCache.set(cacheKey,{time:Date.now(),items})
  return {items}
  }
- status=r.status===400?401:r.status
- if([401,403].includes(status))return {status}
+ // 400 は無効なキーのときだけ 401 として扱い、それ以外（地域の制限など）は理由をそのまま伝える
+ const raw=await r.text().catch(()=>'')
+ status=r.status===400&&/API[_ ]KEY|api key/i.test(raw)?401:r.status
+ detail=/location is not supported/i.test(raw)?'この地域からは Gemini API を利用できません':status===401?'':upstreamMessage(raw)
+ if([401,403].includes(status))return {status,detail}
  if(!TRANSIENT.includes(status))break
  if(attempt<2)await sleep(retryDelay(r,attempt))
  continue
@@ -213,14 +216,14 @@ module.exports=async(req,res)=>{
  if(attempt<2)await sleep(retryDelay(r,attempt))
  }
  if(cached&&Date.now()-cached.time<CATALOG_STALE)return {items:cached.items,stale:true}
- return {status}
+ return {status,detail}
  }
  try{
  const listed=await listModels()
  if(!listed.items){
  // 一覧が取れなくても、無料と明示されたIDなら送信を続ける（推論の有無などは送らない）
  const knownFree=!req.body.catalog&&!check&&(free?model==='openrouter/free'||/:free$/.test(model):service==='nvidia'?!nvidiaSkip.test(model):model==='orcarouter/free')
- if(!knownFree||[401,403].includes(listed.status))return res.status(listed.status||502).json({error:'モデル一覧を取得できませんでした（'+(listed.status||502)+'）'})
+ if(!knownFree||[401,403].includes(listed.status))return res.status(listed.status||502).json({error:'モデル一覧を取得できませんでした（'+(listed.status||502)+'）'+(listed.detail?'　'+listed.detail:'')})
  verified={id:model,image:null,reason:null,unlisted:true}
  }else{
  const items=listed.items
@@ -245,7 +248,7 @@ module.exports=async(req,res)=>{
  const elig=x.model_eligibility
  const credit=service!=='vercel'||!elig?undefined:elig.status==='eligible'?'free':'paid'
  const image=Array.isArray(input)?input.includes('image'):service==='nvidia'&&nvidiaVision.test(id)?true:['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
- return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):Array.isArray(x.tags)?x.tags.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens||(service==='vercel'?x.max_tokens:0))||undefined,price,credit,creditNote:typeof elig?.reason==='string'?elig.reason.slice(0,120):undefined}
+ return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):Array.isArray(x.tags)?x.tags.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens||(service==='vercel'?x.max_tokens:0))||undefined,...(x.reasoning?.mandatory===true?{must:true}:{}),price,credit,creditNote:typeof elig?.reason==='string'?elig.reason.slice(0,120):undefined}
  }).filter(Boolean)
  if(req.body.catalog)return res.json({models})
  verified=models.find(m=>m.id===model)
@@ -294,7 +297,8 @@ module.exports=async(req,res)=>{
  return res.status(!free&&info.is_available===false?402:200).json({ok:free?!!info.data:!!info.balance_infos,...(b&&Number.isFinite(Number(b.total_balance))?{balance:{amount:Number(b.total_balance),currency:b.currency||'USD'}}:{})})
  }
  const body={model,messages,stream:true}
- const AUTO_ROUNDS=4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
+ // 自動で作り直す回数の上限。画面側の自動継続では、残り回数（maxRounds）だけに抑える
+ const AUTO_ROUNDS=Number.isInteger(req.body.maxRounds)?Math.max(0,Math.min(4,req.body.maxRounds)):4,AUTO_WINDOW=150000,CONTINUE_TAIL=6000
  const OPTIONAL=[['reasoning'],['stream_options'],['max_tokens'],['chat_template_kwargs'],['reasoning_effort']]
  const RETHINK_PROMPT='【重要】前回は考える過程が長すぎて、回答を書く前に出力上限に達しました。今回は考える過程を数行に留め、すぐに回答本文を書いてください。下の検討メモはあなた自身がすでに考えた内容です。これを踏まえて、回答を最後まで書き終えることを最優先してください。'
  // 最後のユーザー発言に注記を足した messages を作る（画像付きの発言にも対応）
@@ -318,7 +322,8 @@ module.exports=async(req,res)=>{
  const thinkLevel=['off','low','medium','high'].includes(req.body.thinkLevel)?req.body.thinkLevel:''
  const thinking=thinkLevel?thinkLevel!=='off':!!think
  if((free||service==='vercel')&&verified?.reason===true&&model!=='openrouter/free'){
- if(!thinking)body.reasoning={enabled:false}
+ // 思考をオフにできないモデル（LFMなど。一覧の reasoning.mandatory）には「オフ」を送らない
+ if(!thinking){if(!verified.must)body.reasoning={enabled:false}}
  else body.reasoning=thinkLevel?{effort:thinkLevel}:{enabled:true}
  }
  if(service==='nvidia'&&/nemotron-3|qwen3|qwen4/i.test(model))body.chat_template_kwargs={enable_thinking:thinking}
@@ -398,6 +403,18 @@ module.exports=async(req,res)=>{
  if(!job)res.once?.('close',()=>{if(!res.writableEnded)stop.abort()})
  const result={content:''}
  const spent={in:0,out:0,cached:0,cost:0}
+ const DAILY=/per-day|daily|PerDay|limit: 0|free_tier/i
+ let roundUse=null,roundCost=0,streamCode=0,streamRetry=false,routed=''
+ // 1回の受信が終わったら使用量を合計に加える
+ function settle(){
+ if(roundUse){
+ const u=roundUse,num=v=>Number(v)||0,hit=num(u.prompt_cache_hit_tokens??u.prompt_tokens_details?.cached_tokens)
+ spent.in+=num(u.prompt_tokens);spent.out+=num(u.completion_tokens);spent.cached+=hit
+ result.usage={...u,prompt_tokens:spent.in,completion_tokens:spent.out,...(spent.cached?{prompt_cache_hit_tokens:spent.cached}:{})}
+ emit({usage:result.usage})
+ }
+ spent.cost+=roundCost;roundUse=null;roundCost=0
+ }
  const stripped=new Set()
  let rethinks=0,finished=false,reasoning=false,finishCode,nativeCode='',genId='',roundStart=0,usedKey='',rounds=0,reasoningText='',thinkStart=0,thinkMs=0,sent=false
  const REASON_CAP=30000
@@ -463,18 +480,29 @@ module.exports=async(req,res)=>{
  const str=line.slice(5).trim()
  if(!str)return
  if(str==='[DONE]'){finished=true;return}
- const event=JSON.parse(str)
- if(event.error){result.error=explain(Number(event.error.code)||502,upstreamMessage(event));finished=true;return}
+ let event
+ // 壊れた1行だけで回答全体を捨てない
+ try{event=JSON.parse(str)}catch{return}
+ if(!event||typeof event!=='object')return
+ if(event.error){
+ const raw=JSON.stringify(event),detail=upstreamMessage(raw)
+ streamCode=Number(event.error.code)||502
+ const kind=kindOf(streamCode,raw)
+ result.error=explain(streamCode,detail,kind);if(kind)result.unavailable=kind
+ streamRetry=!kind&&TRANSIENT.includes(streamCode)&&!DAILY.test(detail)
+ finished=true;return
+ }
+ if(typeof event.model==='string'&&/\/free$/.test(model))routed=event.model
  const choice=event.choices?.[0],d=choice?.delta||choice?.message||{}
  if(choice?.finish_reason)finishCode=choice.finish_reason
  if(choice?.native_finish_reason)nativeCode=String(choice.native_finish_reason)
  if(typeof event.id==='string'&&event.id)genId=event.id
  if(event.usage){
- result.usage=event.usage;roundTokens=event.usage.completion_tokens;emit({usage:event.usage})
- spent.in+=Number(event.usage.prompt_tokens)||0;spent.out+=Number(event.usage.completion_tokens)||0;spent.cached+=Number(event.usage.prompt_tokens_details?.cached_tokens)||0
+ // 途中経過を何度も送る提供元があるため、足し合わせずに最後の値を使う（合計は1回の受信が終わるたびに確定）
+ roundUse=event.usage;roundTokens=event.usage.completion_tokens
  }
  const gw=Number(event.usage?.cost??event.provider_metadata?.gateway?.cost??event.providerMetadata?.gateway?.cost)
- if(Number.isFinite(gw)&&gw>0)spent.cost+=gw
+ if(Number.isFinite(gw)&&gw>0)roundCost=gw
  const thought=typeof d.reasoning_content==='string'&&d.reasoning_content?d.reasoning_content:typeof d.reasoning==='string'&&d.reasoning?d.reasoning:Array.isArray(d.reasoning_details)?d.reasoning_details.map(x=>typeof x?.text==='string'?x.text:typeof x?.summary==='string'?x.summary:'').join(''):typeof d.thinking==='string'?d.thinking:''
  if(thought)think(thought)
  else if(d.reasoning_details?.length||d.thinking){if(!thinkStart)thinkStart=Date.now();if(!reasoning)emit({phase:'thinking'});reasoning=true}
@@ -533,7 +561,7 @@ module.exports=async(req,res)=>{
  // 400/422（入力上限以外）は、任意の指定を1つずつ外して送り直す（思考の指定 → 使用量の要求 → 最大出力 → 思考切替）
  if([400,422].includes(code)&&!/context|too long|too many/i.test(raw)){
  const step=OPTIONAL.find(([k])=>!stripped.has(k)&&body[k]!==undefined)
- if(step){stripped.add(step[0]);delete body[step[0]];emit({phase:'retrying',attempt:attempt+2,status:code});attempt--;continue}
+ if(step){stripped.add(step[0]);delete body[step[0]];emit({phase:'adjusting'});attempt--;continue}
  }
  if([400,413,422].includes(code)&&(code===413||/context_length_exceeded|context window|maximum context|context length|too many (input )?tokens|input (is )?too long|prompt (is )?too long/i.test(raw))){
  if(!job&&!begun)return res.status(413).json({error:'モデルの入力上限を超えました'})
@@ -542,7 +570,7 @@ module.exports=async(req,res)=>{
  }
  result.error=explain(code,detail)
  // 一時的な混雑・障害は同じキーで少し待って再試行（1日の上限到達は除く）
- if(TRANSIENT.includes(code)&&attempt<2&&!/per-day|daily|PerDay|limit: 0|free_tier/i.test(detail)){
+ if(TRANSIENT.includes(code)&&attempt<2&&!DAILY.test(detail)){
  emit({phase:'retrying',attempt:attempt+2,status:code})
  await sleep(retryDelay(upstream,attempt))
  continue
@@ -551,7 +579,7 @@ module.exports=async(req,res)=>{
  if([401,402,403,429,500,502,503,504].includes(code))continue keys
  break keys
  }
- delete result.error
+ delete result.error;streamRetry=false
  if(!job&&!begun)begin()
  let last=Date.now()
  const watch=setInterval(()=>{if(Date.now()-last>150000)stall.abort()},5000)
@@ -576,7 +604,13 @@ module.exports=async(req,res)=>{
  if(signal.aborted)throw e
  if(!sent&&attempt<2){emit({phase:'retrying',attempt:attempt+2});await sleep(retryDelay(null,attempt));continue}
  result.error=stall.signal.aborted?'提供元からの受信が150秒止まったため中止しました（途中までの回答を保存しました）':'回答の受信が途中で終了しました'
- }finally{clearInterval(watch)}
+ }finally{clearInterval(watch);settle()}
+ // 何も表示していないうちに提供元の一時的なエラーが流れてきたら、待って送り直す（続けて駄目なら次のキー）
+ if(streamRetry&&!sent){
+ finished=false;finishCode=undefined;nativeCode='';roundTokens=null;tagMode=null;pending=''
+ if(attempt<2){emit({phase:'retrying',attempt:attempt+2,status:streamCode});await sleep(retryDelay(null,attempt));continue}
+ continue keys
+ }
  flush()
  if(result.error)break keys
  usedKey=Authorization
@@ -594,7 +628,7 @@ module.exports=async(req,res)=>{
  rethinks++
  body.messages=withNote(messages,RETHINK_PROMPT+'\n【これまでの検討メモ（末尾）】\n'+reasoningText.slice(-4000))
  // 思考をオフにできないモデルがあるため、思考の設定は変えずに「すぐ回答を書く」指示と検討メモで作り直す
- if(body.reasoning?.enabled===true||body.reasoning?.effort)body.reasoning={effort:'low'}
+ if(!verified?.must&&(body.reasoning?.enabled===true||body.reasoning?.effort))body.reasoning={effort:'low'}
  if(body.thinking){body.thinking={type:'disabled'};delete body.reasoning_effort}
  rounds=round+1;roundStart=0;genId=''
  finished=false;finishCode=undefined;nativeCode='';roundTokens=null;sent=false;tagMode=null;pending='';guard=null
@@ -615,7 +649,7 @@ module.exports=async(req,res)=>{
  finally{clearInterval(timer)}
  if(reasoningText){result.reasoning=reasoningText;result.thinkMs=thinkMs||(thinkStart?Date.now()-thinkStart:0)}
  // 切れ方の診断（画面の回答下に小さく表示）
- result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length}
+ result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length,...(routed&&routed!==model?{model:routed.slice(0,120)}:{})}
  // Vercel：今回の消費（提供元の報告、無ければ料金表×トークン数）。クレジット制は利用後の残りも添える
  if(service==='vercel'||service==='pollinations'){
  const p=verified?.price||{}

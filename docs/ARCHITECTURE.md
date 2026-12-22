@@ -38,6 +38,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | `messages` | OpenAI形式の会話 |
 | `think` / `effort` | 思考モードのオン・オフ／DeepSeek の思考レベル |
 | `limit` | 最大出力トークン（1024/2048/4096/8192） |
+| `maxRounds` | 自動継続・作り直しの上限（0〜4、省略時4） |
 | `catalog: true` | モデル一覧だけ返す |
 | `check: true` | 接続確認だけ行う |
 | `job`, `live`, `extra` | バックグラウンド生成（下記） |
@@ -60,10 +61,11 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | `{"phase":"thinking"}` | 思考が始まった |
 | `{"reasoning":"..."}` | 思考の本文（少しずつ） |
 | `{"thinkMs":1234}` | 思考にかかった時間（回答本文が始まった時点） |
-| `{"phase":"retrying","attempt":2}` | 混雑などで再接続中 |
+| `{"phase":"retrying","attempt":2,"status":429}` | 再接続中（429 なら混雑） |
+| `{"phase":"adjusting"}` | 受け付けられなかった任意の設定を外して送り直し中 |
 | `{"phase":"searching"}` | 提供元側でWeb検索中 |
 | `{"choices":[{"delta":{"content":"..."}}]}` | 回答本文 |
-| `{"usage":{...}}` | トークン使用量 |
+| `{"usage":{...}}` | トークン使用量（1回の受信が終わるたびに、それまでの合計） |
 | `{"error":"..."}` | エラー（日本語の説明つき） |
 | `{"heartbeat":true}` | 生存確認（バックグラウンド時 12秒ごと） |
 | `[DONE]` | 終了 |
@@ -88,7 +90,9 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 | 場所 | 中身 |
 |---|---|
-| localStorage `conet` | 全会話（配列の配列）。思考は1回答あたり最大2万文字まで保存 |
+| IndexedDB `conet-chats` | 全会話。1件＝1レコード `{id, at, rev, json}`。思考は1回答あたり最大2万文字まで保存 |
+| localStorage `conet`, `conetMoved` | v46 までの会話と、移行済みの印。移行を確かめた後の起動時に `conet` を消す |
+| localStorage `conetPretty` | 回答の整形表示のオン・オフ |
 | localStorage `conetPrefs` | 設定（カスタム指示、話し方、ボタン、ワードバンク、思考モードなど） |
 | localStorage `conetModels` | 選んだモデルの一覧 |
 | localStorage `conetRandom` | 完全ランダムの設定 |
@@ -97,7 +101,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | localStorage `conetLastChat`, `conetSelected`, `conetTools`, `conetScale`, `conetNewChatButtons` | 画面の状態 |
 | localStorage `conetDraft:<会話ID>` | 入力中の下書き |
 | IndexedDB `conet-vault` | 暗号化したAPIキー |
-| IndexedDB（photos） | 添付画像 |
+| IndexedDB `conet-images` | 添付画像（`photoId`）と、「続きを書く」用の検索結果（`searchId`） |
 
 ## app.js の主な関数
 
@@ -107,6 +111,9 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | `consume(response,m)` | SSE を読んで `m.content` / `m.reasoning` / `m.phase` を更新 |
 | `mountLive` / `paintLive` | 生成中の表示（思考欄、段階表示、経過時間、文字数）。1秒ごとに更新 |
 | `render(el,m)` | 完成したメッセージの表示（コード欄のコピー、思考の過程、やり直しボタン） |
+| `paintBody(view,text)` | 生成中の本文。最後の2ブロックより前は確定とし、変わった所だけ描き直す |
+| `persist()` | 会話の保存（`store.js` の `save`。変わった会話だけ書く） |
+| `imagesFor(history)` | これまでの会話に付けた画像のうち、送るものを選ぶ |
 | `complete(chat,m,result)` | 生成完了の処理（バックグラウンドの結果もここ） |
 | `regenerate(u)` | 最新の依頼をもう一度生成（編集と同じ仕組みなので「…」から元に戻せる） |
 | `pollJobs()` | バックグラウンド結果の確認 |

@@ -11,6 +11,8 @@ if(mock){
  const real=global.fetch,wait=ms=>new Promise(r=>setTimeout(r,ms))
  const models={data:[
  {id:'mock/thinker:free',name:'Mock Thinker (free)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text','image'],output_modalities:['text']},supported_parameters:['reasoning']},
+ {id:'mock/mustthink:free',name:'Mock Must Think (cannot turn off, like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning'],reasoning:{mandatory:true},top_provider:{max_completion_tokens:8192}},
+ {id:'mock/markdown:free',name:'Mock Markdown',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
  {id:'mock/busy:free',name:'Mock Busy (429→OK)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]},
  {id:'mock/overthinker:free',name:'Mock Overthinker (thinks until cap)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['reasoning'],top_provider:{max_completion_tokens:20}},
  {id:'mock/coder:free',name:'Mock Coder (stops at cap like LFM)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[],top_provider:{max_completion_tokens:20}},
@@ -63,6 +65,7 @@ if(mock){
  if(body.model==='mock/gone:free')return new Response('404 page not found',{status:404})
  if(!body.stream)return json({choices:[{message:{content:'OK'}}]})
  if(body.model==='mock/policy:free')return json({error:{message:'No endpoints found matching your data policy (Free model publication)'}},404)
+ if(body.model==='mock/mustthink:free'&&body.reasoning?.enabled===false)return json({error:{message:'Reasoning is mandatory for this endpoint and cannot be disabled.'}},400)
  if(body.model==='mock/busy:free'&&busy++%2===0)return json({error:{message:'Provider returned error: rate limited upstream'}},429)
  const think=body.reasoning?.enabled||body.thinking?.type==='enabled'
  const encoder=new TextEncoder()
@@ -87,6 +90,12 @@ if(mock){
  if(body.model==='mock/coder:free'){
  for(const t of ['コードです。\n\n```python\n','def a():\n','    return 1\n','```\n\n次も：\n```js\n','const x = 1\n','for (let i = 0; i < 3; i++) {\n','  console.log(i)\n'])
  {send({choices:[{delta:{content:t}}]});await wait(600)}
+ send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
+ c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
+ }
+ if(body.model==='mock/markdown:free'){
+ const doc='# 春の桜プラン\n\nおすすめは**早朝**です。*静か*で、~~混雑~~もありません。詳しくは[公式サイト](https://example.com/a_(b))へ。\n\n## 持ち物\n\n1. 飲み物\n   - お茶\n   - `水筒`\n2. 敷物\n\n   大きめが便利です。\n3. カメラ\n\n| 時間 | 場所 | 混雑 |\n|---|:-:|--:|\n| 6:00 | 川沿い | 低 |\n| 9:00 | 公園 | 高 |\n\n> 雨の日は屋内へ。\n\n---\n\nプロンプト：\n```text\n1girl, (masterpiece:1.2), hatsune miku \\(vocaloid\\), long_hair\n```\n2*3*4 は24、<b>タグ</b>はそのまま。\n'
+ for(let i=0;i<doc.length;i+=9){send({choices:[{delta:{content:doc.slice(i,i+9)}}]});await wait(25)}
  send({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}})
  c.enqueue(encoder.encode('data: [DONE]\n\n'));c.close();return
  }

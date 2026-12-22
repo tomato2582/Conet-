@@ -24,7 +24,10 @@
 <div class="row scaleTitle"><strong>上下のタブ・入力欄</strong><output for="toolsScale" id="toolsValue"></output><button id="toolsReset" class=end aria-label="上下のタブ・入力欄を標準に戻す">標準に戻す</button></div>
 <div class="row scaleRow"><button id="toolsLess" aria-label="上下のタブ・入力欄を縮小">−</button><input id="toolsScale" type=range min=75 max=130 step=5 value=100 aria-label="上下のタブ・入力欄の縮尺"><button id="toolsMore" aria-label="上下のタブ・入力欄を拡大">＋</button></div>
 <label class=setting><span>制作ツールを表示<small>人数・完全ランダムなどを表示します。隠しても指定は有効です。</small></span><input type=checkbox id=showTools></label>
-<label class=setting><span>バックグラウンド生成<small>どちらの設定でも回答を順次表示します。オンでは画面を閉じた後も生成を続け、再度開くと完了した回答を取得します。</small></span><input type=checkbox id=background></label><p>変更はこのブラウザに自動保存されます。</p></dialog>
+<label class=setting><span>バックグラウンド生成<small>どちらの設定でも回答を順次表示します。オンでは画面を閉じた後も生成を続け、再度開くと完了した回答を取得します。</small></span><input type=checkbox id=background></label>
+<label class=setting><span>回答を読みやすく整形<small>見出し・太字・箇条書き・表などを整えて表示します。コピーされるのは元の文章のままです。</small></span><input type=checkbox id=prettyText></label>
+<p>変更はこのブラウザに自動保存されます。</p>
+<div class=backup><strong>バックアップ</strong><p>会話・添付画像・設定を1つのファイルにまとめます（APIキーは入りません）。機種変更やブラウザのデータ削除に備えられます。</p><div class=row><button id=backupSave>書き出す ↓</button><button id=backupLoad>復元する ↑</button><input hidden type=file id=backupFile accept=".json,application/json"></div><small id=backupInfo role=status></small></div></dialog>
 <main><header><button data-i=panel onclick="toggle()" aria-label=履歴></button><button id=model aria-haspopup=dialog aria-controls=modelMenu aria-expanded=false>モデルを追加</button><button class=end id=foldTools data-i=sliders aria-label=制作ツールの表示切替 title=制作ツールの表示切替></button><button data-i=plus aria-label=新しいチャット onclick="openChat()"></button></header>
 <div id=tabs role=group aria-label="チャット設定"><button data-i=key>API接続</button><button data-i=pen>カスタム指示</button><button data-i=talk>話し方</button><button data-i=book>参考プロンプト</button><button data-i=sliders>制作設定</button><button data-i=layers>モデル選択</button><button data-i=plus>ボタン作成</button><button data-i=tag>ワードバンク</button></div>
 <div id=wrap><div id=home><img src=/conet-512.png width=122 alt="Conet パンダ"><h1>今日は何を話そう？</h1><p>ちょっとした疑問も、ひらめきも、Conetと一緒に。</p><div id=ideas><button data-i=bulb style="--c:#da932b">アイデア出し</button><button data-i=pen style="--c:#8e74ce">文章を書く</button><button data-i=book style="--c:#309887">学習サポート</button><button data-i=code style="--c:#de7867">コードを書く</button></div></div><div id=feed></div></div>
@@ -66,7 +69,7 @@ pre button:hover{background:#ffffff20}
 <h4>Gemini（Google AI Studio）・ 無料枠</h4><div id=gmList></div><div class=row><button onclick="addKey('gmKey')">＋ キー追加</button><a href=https://aistudio.google.com/api-keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Gemini は無料枠のあるモデルだけを一覧に出します（Googleの料金ページで毎日確認）。請求先アカウント（Billing）を設定していないキーなら料金はかかりません。無料枠には1分・1日あたりの回数制限があり、送った内容はGoogleのサービス改善に使われることがあります。</p>
 <h4>Pollinations ・ 無料・🌱無料クレジット</h4><div id=plList></div><div class=row><button onclick="addKey('plKey')">＋ キー追加</button><a href=https://enter.pollinations.ai/keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
-<p>Pollinations は「完全無料」と「🌱 無料クレジット（クエストで無料でもらえるクレジット）で使える」モデルだけを表示し、有料クレジット専用のモデルは出しません。完全無料のモデルもクレジット残高がプラスである必要があります。🌱のモデルは料金表のとおりクレジットを消費し、回答の下に今回の消費と残りを表示します。コミュニティ運営のモデルは第三者のサーバーを通るため、個人情報を送らないでください。</p>
+<p>Pollinations は「完全無料」と「🌱 無料クレジット（クエストで無料でもらえるクレジット）で使える」モデルだけを表示し、有料クレジット専用のモデルは出しません。完全無料のモデルもクレジット残高がプラスである必要があります。🌱のモデルは料金表のとおりクレジットを消費し、無料クレジットが足りないときに有料残高を持っていると、そちらから引かれます（有料残高がなければ料金はかかりません）。初回購入まで無料クレジットが使えないアカウントもあります。回答の下に今回の消費と残りを表示します。コミュニティ運営のモデルは第三者のサーバーを通るため、個人情報を送らないでください。</p>
 <h4>Vercel AI Gateway ・ クレジット消費</h4><div id=vgList></div><div class=row><button onclick="addKey('vgKey')">＋ キー追加</button><a href=https://vercel.com/ai-gateway target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Vercel AI Gateway は、モデルごとの料金でクレジットを消費します（Vercelの無料クレジットでも使えます）。モデル一覧には100万トークンあたりの料金と「無料クレジット可／有料クレジットのみ」を表示します（キー登録後に判定）。回答の下に今回の消費と利用後の残りクレジットを表示します。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
@@ -80,7 +83,7 @@ pre button:hover{background:#ffffff20}
 <label id=generalThinking class=setting><span>思考モード<small>対応するモデルで推論を有効にします。</small></span><input type=checkbox id=think></label>
 <label class=setting><span>Web検索を必須にする<small>選択中のモデルを追加で1回呼び出し、依頼・会話履歴・今回の添付画像・制作条件から検索語を作ります。検索語はDeepSeek公式では専用検索API、その他はTavilyに送信します。失敗・0件なら生成を中止します。DeepSeekでは検索語作成のトークン料金と検索成功1回 $0.00075 が生成料金に加わります。</small></span><input type=checkbox id=webSearch></label>
 <h4>出力</h4><label>最大出力トークン（共通）<select id=limit><option value="">モデル標準</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
-<p>モデルごとに「思考」「上限」「長さ」を設定できます。「思考」は考える過程の量で、共通設定のままなら今までどおりです。思考が長いモデル（LFMなど）は「少なめ」がおすすめです（オフにできないモデルは自動で指定を外します）。思考だけで1回の上限に達したときは、考えた内容を渡して回答を自動で作り直します。「長さ」を選ぶと、AIに回答の文字数の目安を伝えます（初期設定は指示しない）。</p><div id=modelLimits></div>
+<p>モデルごとに「思考」「上限」「長さ」を設定できます。「思考」は考える過程の量で、共通設定のままなら今までどおりです。思考が長いモデル（LFMなど）は「少なめ」がおすすめです（LFMなどオフにできないモデルには、オフの選択肢を出しません）。思考だけで1回の上限に達したときは、考えた内容を渡して回答を自動で作り直します。「長さ」を選ぶと、AIに回答の文字数の目安を伝えます（初期設定は指示しない）。</p><div id=modelLimits></div>
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
 <div class=row><h4 id=countModels>使用中</h4><button id=probeModels class=end title="選択中のモデルに短い依頼を1回ずつ送って、呼び出せるか確かめます">✓ 動作確認</button><button id=reloadModels>↻ 一覧を更新</button></div>
@@ -561,6 +564,23 @@ main #tabs:after{content:'';flex:100 1 0}
 #toBottom[hidden]{display:none}
 .messageActions .regen{color:#176858}
 @media(prefers-reduced-motion:reduce){#toBottom{scroll-behavior:auto}}
+.assistant .via{margin:12px 0 0;opacity:.7;font-size:12px;overflow-wrap:anywhere}.backup{border-top:1px solid var(--edge);padding:12px 4px 0}.backup button{border:1px solid var(--edge)}.backup p{margin:6px 0 10px}#loadInfo{white-space:pre-line}
+/* v47: 回答の整形表示 */
+.assistant .mdText{color:inherit;font-size:inherit;line-height:inherit;margin:0 0 .75em;white-space:pre-wrap;overflow-wrap:anywhere}
+.assistant .mdHead{margin:1.1em 0 .45em;line-height:1.45;font-weight:700;color:inherit;white-space:normal;overflow-wrap:anywhere}
+.assistant .md1{font-size:1.32em}.assistant .md2{font-size:1.2em}.assistant .md3{font-size:1.1em}.assistant .md4,.assistant .md5,.assistant .md6{font-size:1em}
+.assistant ul,.assistant ol{margin:0 0 .75em;padding-inline-start:1.6em;white-space:normal}
+.assistant li{margin:.2em 0;white-space:pre-wrap;overflow-wrap:anywhere}.assistant li>ul,.assistant li>ol{margin:.2em 0 .3em}.assistant li>.mdText{margin:.5em 0 0}
+.assistant li.mdTask{list-style:none;margin-inline-start:-1.2em}
+.assistant blockquote{margin:0 0 .75em;padding:.3em 0 .3em 14px;border-inline-start:3px solid #d8b98a;color:#5d5146;white-space:pre-wrap}
+.assistant blockquote>:last-child{margin-bottom:0}
+.assistant hr{border:0;border-top:1px solid var(--edge);margin:1.2em 0}
+.assistant p code,.assistant li code,.assistant td code,.assistant th code,.assistant .mdHead code,.assistant blockquote>code{background:#efe6d8;border-radius:6px;padding:.1em .38em;font-size:.88em;overflow-wrap:anywhere}
+.assistant pre{margin:0 0 .85em}
+.mdTable{overflow-x:auto;margin:0 0 .85em;border:1px solid var(--edge);border-radius:12px;white-space:normal}
+.mdTable table{border-collapse:collapse;min-width:100%;font-size:.92em;line-height:1.6}
+.mdTable th,.mdTable td{padding:8px 12px;border-bottom:1px solid var(--edge);text-align:start;vertical-align:top;min-width:5em}
+.mdTable th{background:#f3ebdf;font-weight:700}.mdTable tr:last-child td{border-bottom:0}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
 </style>
-<script src="/app.js?v=46"></script><script src="/computer.js?v=37"></script></html>
+<script src="/markdown.js?v=47"></script><script src="/store.js?v=47"></script><script src="/app.js?v=47"></script><script src="/computer.js?v=37"></script></html>
