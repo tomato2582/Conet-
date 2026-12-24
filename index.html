@@ -73,6 +73,7 @@ pre button:hover{background:#ffffff20}
 <h4>Vercel AI Gateway ・ クレジット消費</h4><div id=vgList></div><div class=row><button onclick="addKey('vgKey')">＋ キー追加</button><a href=https://vercel.com/ai-gateway target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Vercel AI Gateway は、モデルごとの料金でクレジットを消費します（Vercelの無料クレジットでも使えます）。モデル一覧には100万トークンあたりの料金と「無料クレジット可／有料クレジットのみ」を表示します（キー登録後に判定）。回答の下に今回の消費と利用後の残りクレジットを表示します。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
+<h4>PixAI ・ 画像生成（クレジット消費）</h4><p>回答のコードブロックの下の「PIXAIで生成」から、コードブロックの内容で画像を作ります。APIキー・モデル・サイズ・LoRAなどはPixAI設定で変えられます。</p><div class=row><button onclick="ConetPix.open()">PixAI設定を開く</button></div>
 <h4>Tavily ・ 外部Web検索</h4><div class=row><input type=password id=tavKey autocomplete=off placeholder="Tavily APIキー"><button id=testSearch>接続確認</button></div><small id=tavStatus role=status></small><a href="https://app.tavily.com/" target=_blank rel=noreferrer>キー取得 ↗</a>
 <p>回答と検索語の作成時に、会話・カスタム指示・話し方・ボタン・ワードバンク・参考プロンプトをVercel経由で選択中のAIに送ります。オフの項目も全文を送信します。履歴と指示はこのブラウザに保存します。</p></div>
 <div><h4>共通のカスタム指示</h4><p>ボタンや話し方などの指定と重なった場合は、この指示を優先します。毎回、回答用の指示の冒頭と依頼の末尾に全文を送ります。検索時の題材選びにも反映します。</p><textarea id=rules rows=9 placeholder="例：英語タグを重要な順に並べ、コピー用のコードブロックで出力してください。"></textarea></div>
@@ -582,5 +583,23 @@ main #tabs:after{content:'';flex:100 1 0}
 .mdTable th,.mdTable td{padding:8px 12px;border-bottom:1px solid var(--edge);text-align:start;vertical-align:top;min-width:5em}
 .mdTable th{background:#f3ebdf;font-weight:700}.mdTable tr:last-child td{border-bottom:0}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
+ /* v48: PixAI */
+.pix{margin:-.35em 0 1em;white-space:normal}.pixRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pixGo{border:0;background:#176858;color:#fff;font-weight:700;font-size:13px;padding:9px 16px;border-radius:999px}.pixGo:disabled{opacity:.55}
+.pixGear{padding:8px;border-radius:999px;border:1px solid var(--edge)}.pixGear svg{width:18px;height:18px;display:block}
+.pix small{margin:0;font-size:12px;opacity:.75;overflow-wrap:anywhere}.pixNow{flex:1 1 150px;min-width:0}
+.pixCard{border:1px solid var(--edge);border-radius:14px;padding:10px;margin-top:10px}
+.pixGrid{display:grid;gap:8px}.pixGrid.many{grid-template-columns:1fr 1fr}.pixCell{position:relative;min-width:0}
+.pixCell img{display:block;width:100%;height:auto;border-radius:10px;background:#efe6d8;cursor:zoom-in}
+.pixSave{position:absolute;right:6px;bottom:6px;background:#fffffff0;color:#176858;font-size:12px;font-weight:700;padding:6px 11px;border-radius:999px;text-decoration:none}
+.pixFoot{display:flex;align-items:center;gap:6px;margin-top:8px}.pixFoot small{flex:1;min-width:0}.pixFoot button{font-size:12px;padding:6px 10px;flex:none}
+.pixState{font-size:14px;overflow-wrap:anywhere}.pixState.bad,#pixPrefs .pixWarn,.pix .pixWarn,#pixPrefs [data-p=warn]{color:#a33a2a;opacity:1}.pixState.live{animation:pixPulse 1.6s ease-in-out infinite}@keyframes pixPulse{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.pixState.live{animation:none}}
+#pixPrefs{max-height:92dvh;overflow:auto}#pixPrefs>label,#pixPrefs .pixCols label{display:block;margin:12px 0 0;font-size:13px;font-weight:700}#pixPrefs>label>select,#pixPrefs>label>input,#pixPrefs>label>textarea,#pixPrefs .pixCols input,#pixPrefs .pixCols select{display:block;width:100%;margin-top:5px;font-size:16px;font-weight:400}
+#pixPrefs .row input:not([type=range]){flex:1;min-width:0;width:auto;font-size:16px}#pixPrefs .row button{flex:none;border:1px solid var(--edge)}#pixPrefs .row{margin-top:6px}
+#pixPrefs [hidden]{display:none}#pixPrefs .pixCols{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}#pixPrefs .pixCols[hidden]{display:none}
+.pixLora{border:1px solid var(--edge);border-radius:14px;padding:10px 12px;margin-top:8px}.pixLora strong{min-width:0;overflow-wrap:anywhere}.pixLora input[type=range]{flex:1;min-width:0}.pixTrig{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px}.pixTrig input{width:auto;margin:0}.pixWords{display:block;max-height:3.2em;overflow:auto;font-size:11px;opacity:.7;overflow-wrap:anywhere}
+.pixHits{display:grid;gap:6px;margin-top:6px;max-height:260px;overflow:auto}.pixHit{display:flex;align-items:center;gap:10px;text-align:start;border:1px solid var(--edge);padding:7px 10px}.pixHit img{width:40px;height:52px;object-fit:cover;border-radius:7px;flex:none}.pixHit small{display:block;color:#a33a2a}
+#pixPrefs .row>*{margin-top:0;margin-bottom:0}#pixPrefs .row{align-items:center}#pixPrefs label .row *{font-weight:400}#pixPrefs>small{display:block;margin:4px 0 0}#pixPrefs>small:empty{display:none}#pixPrefs>small button{padding:4px 8px;display:inline-block}
+#pixPrefs textarea{border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font-size:14px!important;line-height:1.5;resize:vertical}#pixPrefs{padding-bottom:0}#pixPrefs .pixBottom{position:sticky;bottom:0;background:#fbf6ee;padding:12px 0 16px;margin:14px 0 0;border-top:1px solid var(--edge);z-index:1}#pixPrefs .pixBottom small{flex:1;margin:0}#pixPrefs [data-p=save]{background:#176858;color:#fff;font-weight:700;padding:11px 22px}
 </style>
-<script src="/markdown.js?v=47"></script><script src="/store.js?v=47"></script><script src="/app.js?v=47"></script><script src="/computer.js?v=37"></script></html>
+<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=48"></script><script src="/computer.js?v=37"></script></html>

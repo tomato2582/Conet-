@@ -93,6 +93,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | IndexedDB `conet-chats` | 全会話。1件＝1レコード `{id, at, rev, json}`。思考は1回答あたり最大2万文字まで保存 |
 | localStorage `conet`, `conetMoved` | v46 までの会話と、移行済みの印。移行を確かめた後の起動時に `conet` を消す |
 | localStorage `conetPretty` | 回答の整形表示のオン・オフ |
+| localStorage `conetPix` | PixAIの制作設定（未保存のときは `pixai.js` の `FIRST`）。APIキーは他のキーと同じ暗号化領域の `pixKey` |
 | localStorage `conetPrefs` | 設定（カスタム指示、話し方、ボタン、ワードバンク、思考モードなど） |
 | localStorage `conetModels` | 選んだモデルの一覧 |
 | localStorage `conetRandom` | 完全ランダムの設定 |
@@ -101,7 +102,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | localStorage `conetLastChat`, `conetSelected`, `conetTools`, `conetScale`, `conetNewChatButtons` | 画面の状態 |
 | localStorage `conetDraft:<会話ID>` | 入力中の下書き |
 | IndexedDB `conet-vault` | 暗号化したAPIキー |
-| IndexedDB `conet-images` | 添付画像（`photoId`）と、「続きを書く」用の検索結果（`searchId`） |
+| IndexedDB `conet-images` | 添付画像（`photoId`）と、「続きを書く」用の検索結果（`searchId`）、PixAIの画像（`pix-<mediaId>`） |
 
 ## app.js の主な関数
 
@@ -140,3 +141,13 @@ Luma から届いた命名リクエスト（`provider` / `model` / `thinking` �
 | venice / custom | なし（Luma 側のキーを使う） |
 
 Luma の `/api/name` は `Origin: https://conet-panda.vercel.app` にだけ CORS を許可しています。Conet の `api/name.js` は旧版互換用（DeepSeek のみ）です。
+
+## PixAI（画像生成）
+
+1. 完成した回答を描画するとき、`ConetPix.attach` が各コードブロックの下にボタンと結果を付ける。
+2. 押すと、結果の枠を `m.pix` に保存してから `/api/pixai` に `create` を送る。返ってきた `task` をすぐ保存し、3秒ごと（長引いたら間隔を延ばす）に `task` で確認する。閉じて開き直しても `resume` が続きから確認する。
+3. 完了したら画像をブラウザが直接取得し、`conet-images` に保存する（PixAI側の画像はいずれ消えるため）。
+4. `create` はクレジットを使うので自動で送り直さない。届いたか分からないときは `state:'unknown'` にして利用者に確認してもらう。
+
+`m.pix` の1件：`{k, code（コード本文の印）, at, state（send/wait/run/done/fail/unknown）, task, ids, urls, files, cost, seed, w, h, n, set, error}`。コード本文が後から変わった結果は、回答の最後に表示する。
+顔修正（v1 の `enableADetailer`）・シフト・高速生成は API v2 に項目がない。

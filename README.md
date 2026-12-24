@@ -19,6 +19,8 @@
 | `computer.js` | 「Computer Use」タブ（Luma との連携） |
 | `api/chat.js` | AI提供元への中継。ストリーミング、再試行、モデル一覧、接続確認、バックグラウンド生成 |
 | `api/result.js` | バックグラウンド生成の結果取得・停止要求 |
+| `pixai.js` | コードブロックの下の「PIXAIで生成」ボタン、結果の表示、PixAI設定の画面 |
+| `api/pixai.js` | PixAI API v2 への中継（作成・進み具合・モデルとLoRAの検索・キーの確認） |
 | `api/search.js` | Web検索（Tavily / DeepSeek）中継 |
 | `api/name.js` | Luma 用：写真の名前付け（DeepSeek） |
 | `api/cleanup.js` | 7日を過ぎた結果の削除（毎日 cron で実行） |

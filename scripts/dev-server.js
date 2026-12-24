@@ -22,12 +22,42 @@ if(mock){
  {id:'mock/gone:free',name:'Mock Gone (404 page not found)',pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:[]}]}
  const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}})
  let busy=0,vgSpent=0
+ const pixTasks=new Map(),pixVersion=(id,modelTitle,name,modelType,loraBaseModelType,triggerWords)=>({id,modelId:'9'+id.slice(1),modelTitle,name,modelType,loraBaseModelType,status:'available',extra:{triggerWords}})
+ const pixModels=[pixVersion('1828511480573127483','Shiitake-Mix','v1.0','SDXL_MODEL'),pixVersion('2084181602237314823','Tsubaki 3.5','v1','MMDIT26B_MODEL'),pixVersion('1111111111111111111','Mock LoRA XL','v2','MULTI_LORA','SDXL_MODEL','mock style'),pixVersion('2222222222222222222','Mock LoRA Tsubaki','v1','USER_MULTI_LORA','MMDIT26B_MODEL')]
+ function pixai(u,init,auth){
+ const {pathname:p,searchParams:s}=new URL(u),sdxl=!p.includes('2084181602237314823'),ok={state:'AVAILABLE'}
+ if(u.includes('s.pix.ai'))return new Response(null,{status:302,headers:{location:'https://pixai.art/model/9111111111111111111?utm_source=copy_web'}})
+ if(p.endsWith('/image/create')){
+ const b=JSON.parse(init.body);console.log('PIXAI '+init.body)
+ if(/nsfw/.test(b.prompt))return json({code:'NSFW_PROMPT_REJECTED',status:422,message:'rejected'},422)
+ if(/poor/.test(b.prompt))return json({code:'INSUFFICIENT_BALANCE',status:403,message:'no credits'},403)
+ if(/lost/.test(b.prompt))return new Response('upstream error',{status:504})
+ const id=String(3000000000000000000n+BigInt(pixTasks.size));pixTasks.set(id,{n:0,b});return json({id,status:'waiting',outputs:{mediaIds:[],mediaUrls:[]}},201)
+ }
+ if(p.includes('/task/')){
+ const id=p.split('/').pop(),t=pixTasks.get(id);if(!t)return json({code:'NOT_FOUND',status:404,message:'not found'},404)
+ t.n++
+ if(t.n===1)return json({code:'NOT_FOUND',status:404,message:'not found'},404)
+ if(t.n===2)return json({id,status:'running',outputs:{mediaIds:[],mediaUrls:[]}})
+ if(/fail/.test(t.b.prompt))return json({id,status:'failed',taskStatusMsgI18n:{defaultMessage:'mock failure'}})
+ const ids=Array.from({length:t.b.batchSize},(_,i)=>String(BigInt(id)*10n+BigInt(i)).slice(0,20))
+ return json({id,status:'completed',paidQuota:4200,outputs:{seed:'12345',mediaIds:ids,mediaUrls:ids.map((x,i)=>i?'https://images-ng.pixai.art/images/orig/'+x:null)}})
+ }
+ if(p.endsWith('/media/batch'))return json(s.get('ids').split(',').map(id=>({id,urls:[{variant:'PUBLIC',url:'https://images-ng.pixai.art/images/orig/'+id}]})))
+ if(p.endsWith('/capabilities'))return json({cases:{default:{prompt:{limits:{maxLength:sdxl?4096:10000}},negativePrompt:{},batchSize:{},size:{options:[]},...(sdxl?{samplingMethod:{options:['Euler a','Euler','DDIM'].map(value=>({value,access:ok})),default:'Euler a'},samplingSteps:{default:20,limits:{min:1,max:50}},cfgScale:{default:5,limits:{min:1,max:15}}}:{styleKey:{},modelFocus:{},inferenceProfile:{options:[{value:'pro',access:ok},{value:'ultra',access:ok}],default:'pro'}})}}})
+ if(p.endsWith('/size-config'))return json({ranges:sdxl?[{name:'M',presets:[{width:992,height:1280,ratioLabel:'7:9',accessStatus:'available'},{width:1024,height:1024,ratioLabel:'1:1',accessStatus:'available'}]},{name:'L',presets:[{width:1088,height:1400,ratioLabel:'7:9',accessStatus:'membership_required'}]}]:[{name:'L',presets:[{width:1104,height:1824,ratioLabel:'3:5',accessStatus:'available'},{width:1280,height:1600,ratioLabel:'4:5',accessStatus:'available'}]}]})
+ if(p.endsWith('/search'))return json({data:pixModels.filter(v=>(s.get('usageType')==='LORA')===/LORA/.test(v.modelType)&&(!s.get('loraBaseModelTypes')||v.loraBaseModelType===s.get('loraBaseModelTypes'))).map(v=>({id:v.modelId,title:v.modelTitle,latestAvailableVersion:v}))})
+ const id=p.replace('/versions','').split('/').pop(),v=pixModels.find(v=>v.id===id||p.endsWith('/versions')&&v.modelId===id)
+ return v?json(p.endsWith('/versions')?[v]:v):json({code:'MODEL_NOT_FOUND',status:404,message:'Model not found'},404)
+ }
  global.fetch=async(url,init={})=>{
  const u=String(url)
- if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai/.test(u))return real(url,init)
+ if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai|pixai\.art|s\.pix\.ai/.test(u))return real(url,init)
  const auth=init.headers?.Authorization||''
  const gkey=init.headers?.['x-goog-api-key']||''
  if(auth.endsWith(' bad'))return json({error:{message:'invalid key'}},401)
+ // PixAI（画像生成）：順番待ち→生成中→完了。プロンプトに fail / nsfw / poor を含めると、それぞれの失敗を返す
+ if(/pixai\.art|s\.pix\.ai/.test(u))return pixai(u,init,auth)
  // Gemini：料金ページ（無料枠の判定）とモデル一覧
  if(u.includes('ai.google.dev'))return new Response('# pricing\n## Gemini Free {#a}\n*[`gemini-mock-flash`](/x)*\n<th>\nInput price\n</th>\n<th>\nFree of charge\n</th>\n## Gemini Paid {#b}\n*[`gemini-mock-pro`](/x)*\n<th>\nInput price\n</th>\n<th>\nNot available\n</th>\n',{status:200})
  if(u.includes('generativelanguage.googleapis.com/v1beta/models')){

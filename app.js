@@ -945,7 +945,7 @@ save.onclick=async()=>{
  let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft},lengths:{...lengthDraft},thinks:{...thinkDraft}}
  try{
  save.disabled=true
- const values={tavKey:tavKey.value.trim()}
+ const values={tavKey:tavKey.value.trim(),...(vault.pixKey?{pixKey:vault.pixKey}:{})}
  for(const [name,[list]] of Object.entries(providers))values[name]=formKeys(list).join('\n')
  if(JSON.stringify(values)!==JSON.stringify(vault))await keepKeys(values)
  if(editingBank){
@@ -1261,6 +1261,7 @@ function render(el,m){
  }
  // 出力上限などで閉じられなかったコードブロックも、コードとして表示する
  for(const b of (m.role==='assistant'&&pretty()&&!m.failed?ConetMarkdown.blocks:plainBlocks)(m.content))el.append(blockNode(b,false))
+ if(m.role==='assistant'&&!m.failed)ConetPix.attach(el,m)
  if(m.role==='user'){
  if(m.settingsSummary){
  const details=document.createElement('details'),summary=document.createElement('summary')
@@ -1469,7 +1470,7 @@ function drawHistory(){
  nav.scrollTop=y
 }
 // 画像と、続きを書くときに使う検索結果は IndexedDB（conet-images）に分けて置く
-const filesOf=m=>[m.photoId,m.searchId].filter(Boolean)
+const filesOf=m=>[m.photoId,m.searchId,...(m.pix||[]).flatMap(p=>p.files||[])].filter(Boolean)
 function releasePhotos(messages){
  const ids=new Set(messages.flatMap(filesOf))
  if(!ids.size)return
@@ -1542,7 +1543,7 @@ prettyText.checked=pretty()
 prettyText.onchange=()=>{localStorage.conetPretty=prettyText.checked?'on':'off';if(!generating())redraw()}
 openAppPrefs.onclick=()=>{backupInfo.textContent='';appPrefs.showModal()}
 // まるごとバックアップ：会話・添付画像・設定。APIキーは入れない
-const BACKUP_KEYS=['conetPrefs','conetModels','conetRandom','conetSelected','conetChatScale','conetToolsScale','conetTools','conetPretty','bg']
+const BACKUP_KEYS=['conetPrefs','conetModels','conetRandom','conetSelected','conetChatScale','conetToolsScale','conetTools','conetPretty','conetPix','bg']
 backupSave.onclick=async()=>{
  backupSave.disabled=true;backupInfo.textContent='作成中…'
  try{
@@ -1580,7 +1581,7 @@ backupFile.onchange=async()=>{
  if(add.length){chats=[...chats,...add];if(!persist())throw Error('save');drawHistory()}
  let restored=false
  if(data.settings&&typeof data.settings==='object'&&confirm('設定（カスタム指示・ワードバンク・ボタン・選んだモデルなど）も、バックアップの内容に置き換えますか？\n今の設定は上書きされます。APIキーは変わりません。')){
- for(const k of BACKUP_KEYS)if(typeof data.settings[k]==='string'){if(['conetPrefs','conetModels','conetRandom'].includes(k))JSON.parse(data.settings[k]);localStorage[k]=data.settings[k]}
+ for(const k of BACKUP_KEYS)if(typeof data.settings[k]==='string'){if(['conetPrefs','conetModels','conetRandom','conetPix'].includes(k))JSON.parse(data.settings[k]);localStorage[k]=data.settings[k]}
  restored=true
  }
  backupInfo.textContent='会話 '+add.length+'件を復元しました。'+(same?'今ある '+same+'件はそのままです。':'')+(restored?'設定を反映するため再読み込みします…':'')
@@ -2118,7 +2119,7 @@ drawHistory()
 prefs.inert=true
 const shell=[document.querySelector('main'),document.querySelector('aside')]
 for(const x of shell)x.inert=true
-restoreKeys().finally(()=>{prefs.inert=false;refresh()})
+restoreKeys().finally(()=>{prefs.inert=false;refresh();ConetPix.resume()})
 let loadProblem=''
 ConetStore.load({
  get:()=>chats,
@@ -2134,4 +2135,4 @@ ConetStore.load({
  chats=list;loaded=true;wakeJobs(chats)
  openChat(lastChat())
  if(loadProblem)notice.textContent=loadProblem
-}).finally(()=>{for(const x of shell)x.inert=false;pollJobs()})
+}).finally(()=>{for(const x of shell)x.inert=false;pollJobs();ConetPix.resume()})
