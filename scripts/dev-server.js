@@ -86,6 +86,10 @@ if(mock){
  {id:'anthropic/claude-mock',name:'Claude Mock',type:'language',max_tokens:64000,tags:[],modalities:{input:['text'],output:['text']},pricing:{input:'0.000003',output:'0.000015'},...(auth?{model_eligibility:{status:'ineligible',reason:'Requires paid credits'}}:{})}]})
  if(u.endsWith('/credits'))return json({balance:(4.9-vgSpent).toFixed(6),total_used:(0.1+vgSpent).toFixed(6)})
  }
+ // 公開情報：OpenRouterの成功率と、NVIDIAの公式カタログ
+ if(/openrouter\.ai.*\/endpoints$/.test(u))return json({data:{endpoints:[{uptime_last_30m:u.includes('busy')?20:100,uptime_last_1d:99}]}})
+ if(u.includes('api.ngc.nvidia.com'))return json({resultPageTotal:1,results:[{resources:[...Array.from({length:20},(_,i)=>({name:'other-'+i,labels:[]})),{name:'mock-chat',labels:[{key:'general',values:['chat','Free Endpoint']}]},{name:'mock-chat2',labels:[{key:'general',values:['Chat','Free Endpoint']}]},{name:'mock-paid',labels:[{key:'general',values:['chat','Partner Endpoint']}]}]}]})
+ if(/integrate\.api\.nvidia\.com.*\/models$/.test(u))return json({data:['a/mock-chat','a/mock-chat2','a/mock-paid','a/mock-ended','a/mock-decider-v1'].map(id=>({id}))})
  if(/\/models(\/user)?$/.test(u))return json(models)
  if(u.endsWith('/key'))return json({data:{label:'mock'}})
  if(u.endsWith('/user/balance'))return json({is_available:true,balance_infos:[{currency:'USD',total_balance:'9.87'}]})

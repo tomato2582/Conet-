@@ -368,8 +368,8 @@ test('NVIDIA: DEGRADED（提供元で停止中）は設定を外して送り直�
 })
 
 test('NVIDIA: 一覧にあるが 404 で呼び出せないモデルは「呼び出し不可」として返す',async()=>{
- mock((url)=>url.endsWith('/models')?json({data:[{id:'perplexity-ai/pplx-decider-v1.3'}]}):new Response('404 page not found',{status:404}))
- const r=await call({provider:'nvKey',model:'perplexity-ai/pplx-decider-v1.3',messages:[{role:'user',content:'a'}]},freshKey())
+ mock((url)=>url.endsWith('/models')?json({data:[{id:'example/some-chat-model'}]}):new Response('404 page not found',{status:404}))
+ const r=await call({provider:'nvKey',model:'example/some-chat-model',messages:[{role:'user',content:'a'}]},freshKey())
  const j=JSON.parse(r.out)
  assert.equal(r.code,404)
  assert.equal(j.unavailable,'gone')
@@ -569,4 +569,48 @@ test('Gemini: -preview の付いた無料モデルも一覧に出し、地域の
  r=await call({provider:'gmKey',catalog:true},freshKey())
  assert.equal(r.code,400);assert.match(JSON.parse(r.out).error,/地域/)
  globalThis.__conetGeminiFree.ids=null
+})
+
+// ---- 会話に使えないモデルを外す（v49） ----
+const catalogOf=async(provider)=>JSON.parse((await call({provider,catalog:true},freshKey())).out)
+test('Vercel：まとめて処理・画像生成・安全判定・翻訳・コード編集の専用モデルを、理由つきで外す',async()=>{
+ const m=(id,output=['text'])=>({id,type:'language',modalities:{input:['text'],output},pricing:{input:'0.000001',output:'0.000001'}})
+ mock(()=>json({data:[m('openai/gpt-5.5'),m('openai/gpt-5.5-batch'),m('google/gemini-x-image',['text','image']),m('meta/llama-guard-4-12b'),m('openai/gpt-oss-safeguard-20b'),m('tencent/hy-mt2-pro'),m('morph/morph-v3-fast')]}))
+ const r=await catalogOf('vgKey')
+ assert.deepEqual(r.models.map(x=>x.id),['openai/gpt-5.5'])
+ assert.equal(Object.keys(r.hidden).length,6);assert.match(r.hidden['openai/gpt-5.5-batch'],/まとめて/)
+})
+test('専用モデルを選んだまま送ると、提供元に送らず理由を返す',async()=>{
+ mock(()=>json({data:[{id:'openai/gpt-5.5-batch',type:'language'}]}))
+ const r=await call({provider:'vgKey',model:'openai/gpt-5.5-batch',messages:[{role:'user',content:'a'}]},freshKey()),j=JSON.parse(r.out)
+ assert.equal(r.code,422);assert.equal(j.unavailable,'gone');assert.match(j.error,/まとめて処理する専用/)
+ assert.ok(!calls.some(c=>c.url.includes('chat/completions')))
+})
+test('OpenRouter：ツール専用を外し、成功率の低いモデルに印を付ける（LFMなど他のモデルはそのまま）',async()=>{
+ const m=(id,params)=>({id,pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:params})
+ mock(url=>url.endsWith('/endpoints')?json({data:{endpoints:[{uptime_last_30m:url.includes('/ultra:')?0:100,uptime_last_1d:url.includes('/ultra:')?22:99}]}}):json({data:[m('x/ultra:free',['reasoning','max_tokens']),m('liquid/lfm-3-1.7b:free',['reasoning','max_tokens']),m('x/toolcall:free',['tools','tool_choice']),m('x/plain:free',[])]}))
+ const r=await catalogOf('orKey')
+ assert.deepEqual(r.models.map(x=>[x.id,x.weak]),[['x/ultra:free',0],['liquid/lfm-3-1.7b:free',undefined],['x/plain:free',undefined]])
+ assert.deepEqual(r.hidden,{'x/toolcall:free':'ツール呼び出し専用'})
+})
+const nvList=['g/chat-a','g/chat-b_1','g/chat-c','g/paid','g/ended','g/tool-x'].map(id=>({id}))
+const ngcOf=list=>({resultPageTotal:1,results:[{resources:[...Array.from({length:20},(_,i)=>({name:'other-'+i})),...list.map(([name,...values])=>({name,labels:[{key:'general',values}]}))]}]})
+const ngcReset=()=>{Object.assign(globalThis.__conetNgc,{time:0,map:null})}
+test('NVIDIA：公式カタログと照合し、終了・無料枠なし・会話用でないものを外す。キーはカタログに送らない',async()=>{
+ ngcReset()
+ mock(url=>url.includes('api.ngc.nvidia.com')?json(ngcOf([['chat-a','chat','Free Endpoint'],['chat-b-1','Chat','Free Endpoint'],['chat-c','chat','Free Endpoint'],['paid','chat','Partner Endpoint'],['tool-x','Free Endpoint']])):json({data:nvList}))
+ const r=await catalogOf('nvKey')
+ assert.deepEqual(r.models.map(x=>x.id),['g/chat-a','g/chat-b_1','g/chat-c'])
+ assert.deepEqual(r.hidden,{'g/paid':'無料枠なし','g/ended':'提供終了の可能性','g/tool-x':'会話用ではない'})
+ assert.ok(!calls.find(c=>c.url.includes('ngc')).init.headers.Authorization)
+ ngcReset()
+})
+test('NVIDIA：カタログが読めない・大半が一致しないときは外さない。送信もカタログでは止めない',async()=>{
+ for(const reply of [()=>new Response('',{status:500}),()=>json(ngcOf([['chat-a','chat','Free Endpoint']]))]){
+ ngcReset();mock(url=>url.includes('ngc')?reply():json({data:nvList}))
+ assert.equal((await catalogOf('nvKey')).models.length,6)
+ }
+ ngcReset();mock(url=>url.endsWith('/models')?json({data:nvList}):stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+ const r=await call({provider:'nvKey',model:'g/ended',messages:[{role:'user',content:'a'}]},freshKey())
+ assert.equal(text(r.out),'やあ');assert.ok(!calls.some(c=>c.url.includes('ngc')))
 })

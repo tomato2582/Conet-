@@ -74,6 +74,13 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 エラー時（バックグラウンドでない場合）は HTTP ステータスと `{"error":"説明"}` を返します。画面はこの説明をそのまま表示します。
 
+## 会話に使えないモデルの除外
+
+一覧（`catalog:true`）は `{models, hidden}` を返す。`hidden` は「モデルID → 外した理由」。
+- `unfit`：専用モデル（`-batch`、分類・検出、画像生成、安全判定、翻訳、コード編集、ツール呼び出し）。選んだまま送っても、提供元に送らず 422 と理由を返す。
+- `nvidiaCatalog`：NVIDIA の `/models` には終了したモデルも残るため、公開カタログと名前で照合する。読めないときや大半が一致しないときは使わない。照合の誤りで使えるモデルを止めないよう、送信時には使わない。
+- `weak`：直近の成功率（%）。OpenRouter は `/models/{id}/endpoints`、Pollinations は `health` から。90%未満（Pollinations は `degraded`）のとき付ける。
+
 ## バックグラウンド生成
 
 アプリ設定「バックグラウンドで生成」がオン（既定）の場合：
@@ -95,7 +102,8 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 | localStorage `conetPretty` | 回答の整形表示のオン・オフ |
 | localStorage `conetPix` | PixAIの制作設定（未保存のときは `pixai.js` の `FIRST`）。APIキーは他のキーと同じ暗号化領域の `pixKey` |
 | localStorage `conetPrefs` | 設定（カスタム指示、話し方、ボタン、ワードバンク、思考モードなど） |
-| localStorage `conetModels` | 選んだモデルの一覧 |
+| localStorage `conetModels` | 選んだモデルの一覧（使えないモデルには `unavailable` と理由 `why`、不調なら成功率 `weak`、動作確認で返事があれば `works` が付く） |
+| localStorage `conetChecked` | 選んだモデルが今も使えるかを最後に確かめた時刻（`checkChoices`、半日に1回） |
 | localStorage `conetRandom` | 完全ランダムの設定 |
 | localStorage `conetBrowser` | ブラウザID |
 | localStorage `bg` | バックグラウンド生成のオン・オフ |

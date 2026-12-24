@@ -34,7 +34,21 @@ function markBroken(provider,id,kind){
  for(const [x,v] of Object.entries(broken))if(!(v?.until>Date.now()))delete broken[x]
  try{localStorage.conetBroken=JSON.stringify(broken)}catch{}
 }
-const brokenText=m=>({gone:'⚠ 呼び出し不可',down:'⏸ 一時停止中'})[brokenOf(m)]||''
+// 直近の成功率が低いモデル（提供元の公開情報。半日で忘れる）
+const isWeak=m=>m.weak!=null&&!(m.weakAt<Date.now()-12*36e5)
+const brokenText=m=>m.unavailable?'✕ 使えません'+(m.why?'：'+m.why:''):({gone:'✕ 呼び出し不可',down:'⏸ 一時停止中'})[brokenOf(m)]||(isWeak(m)?'⚠ 不調（成功率 '+m.weak+'%）':'')
+const isDead=m=>!!m.unavailable||brokenOf(m)==='gone'
+// 提供元の最新の一覧を、選択中のモデルに反映する。動作確認で返事があったモデルは7日間「使えない」としない
+function applyCatalog(list,service,data){
+ const now=new Map(data.models.map(m=>[m.id,m]))
+ return list.map(m=>{
+ if(m.provider!==service)return m
+ if(now.has(m.id)){const x=now.get(m.id);return {...x,provider:service,...(x.weak!=null?{weakAt:Date.now()}:{})}}
+ const {weak,weakAt,...rest}=m
+ if(m.works>Date.now()-7*864e5)return rest
+ return {...rest,unavailable:true,why:data.hidden?.[m.id]||'一覧から消えました'}
+ })
+}
 // 生成中に最新へ追従するか：上へスクロールしたら止め、最下部まで戻したら再開する
 let stick=true,touching=false,lastTop=0
 const following=()=>stick&&!touching
@@ -151,7 +165,7 @@ model.onclick=()=>{
  heading.textContent=groupTitle(k);group.append(heading)
  for(const m of members){
  const row=document.createElement('button'),selected=uid(m)===model.value
- row.textContent=shortName(m)+(m.unavailable?'（再確認が必要）':'')+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(m.provider==='plKey'&&m.credit==='quest'?' 🌱':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(['vgKey','plKey'].includes(m.provider)?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
+ row.textContent=shortName(m)+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(m.provider==='plKey'&&m.credit==='quest'?' 🌱':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(['vgKey','plKey'].includes(m.provider)?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
  if(members.some(other=>other!==m&&shortName(other)===shortName(m)))row.textContent+=' · '+m.id
  if(selected)focusRow=row
  row.onclick=()=>{model.value=uid(m);localStorage.conetSelected=model.value;paintSelection();modelMenu.close();refresh()}
@@ -188,9 +202,12 @@ function drawModels(){
  }
  for(const m of draft.slice().sort(compareModels)){
  const b=document.createElement('button')
- b.textContent=names[m.provider]+' / '+shortName(m)+(m.unavailable?'（現在利用不可）':'')+(brokenText(m)?'（'+brokenText(m)+'）':'')+'  −'
+ b.textContent=names[m.provider]+' / '+shortName(m)+(brokenText(m)?'　'+brokenText(m):'')+'  −'
+ if(isDead(m))b.classList.add('dead')
  b.onclick=()=>change(m);picked.append(b)
  }
+ const dead=draft.filter(isDead).length
+ dropDead.hidden=!dead;dropDead.textContent='使えないモデル '+dead+'件をまとめて外す'
  const query=findModel.value.trim().toLowerCase()
  results.replaceChildren()
  const items=available.slice().sort(compareModels).filter(m=>(m.id+' '+m.name+' '+shortName(m)).toLowerCase().includes(query))
@@ -201,7 +218,7 @@ function drawModels(){
  const on=draft.some(d=>uid(d)===uid(m))
  label.textContent=shortName(m)
  info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'||m.provider==='plKey'&&m.credit==='quest'?creditText(m)+' ・ '+priceText(m):m.provider==='plKey'?creditText(m):m.provider==='gmKey'?'無料枠':m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
- if(brokenOf(m))row.classList.add('broken')
+ if(brokenOf(m)||isWeak(m))row.classList.add('broken')
  b.textContent=on?'−':'＋';b.className=on?'minus':''
  b.ariaLabel=m.id+(on?'を解除':'を追加')
  b.onclick=()=>change(m)
@@ -209,6 +226,10 @@ function drawModels(){
  }
 }
 function formKeys(list){return [...new Set(Array.from(list.querySelectorAll('input'),i=>i.value.trim()).filter(Boolean))]}
+dropDead.onclick=()=>{
+ draft=draft.filter(m=>!isDead(m));drawModels()
+ loadInfo.textContent='使えないモデルを外しました。「保存する」を押すと反映されます。'
+}
 async function loadModels(){
  const seq=++requestNumber,service=source
  available=[];drawModels()
@@ -231,7 +252,7 @@ async function loadModels(){
  const data=await r.json()
  if(seq!==requestNumber)return
  const unique=new Map(data.models.filter(m=>service==='vgKey'||m.rate==="無料").map(m=>[m.id,{...m,provider:service}]))
- draft=draft.map(m=>m.provider===service?(unique.get(m.id)||{...m,unavailable:true}):m)
+ draft=applyCatalog(draft,service,{models:[...unique.values()],hidden:data.hidden})
  if(!unique.size){loadInfo.textContent='無料の会話モデルを確認できません。料金情報のないモデルは除外します。';drawModels();return}
  available=Array.from(unique.values())
 
@@ -267,6 +288,7 @@ probeModels.onclick=async()=>{
  kind=r.ok?(await r.json()).kind:r.status===422?'gone':'other'
  }catch{}
  if(['ok','gone','down'].includes(kind))markBroken(m.provider,m.id,kind==='ok'?'':kind)
+ if(kind==='ok'){m.works=Date.now();delete m.unavailable;delete m.why}
  }
  tally[kind in tally?kind:'other']++
  drawModels()
@@ -274,13 +296,30 @@ probeModels.onclick=async()=>{
  }
  }finally{probeModels.disabled=false}
  loadInfo.textContent='動作確認 '+targets.length+'件：使える '+tally.ok+' ・ 呼び出し不可 '+tally.gone+' ・ 一時停止中 '+tally.down+(tally.other?' ・ 判定できず '+tally.other+'（混雑・キー未登録など）':'')
- if(tally.gone){
- const drop=document.createElement('button');drop.type='button';drop.textContent='呼び出し不可のモデルを選択から外す'
- drop.onclick=()=>{draft=draft.filter(m=>brokenOf(m)!=='gone');drop.remove();drawModels()}
- loadInfo.append(drop)
- }
 }
 reloadModels.onclick=loadModels
+// 選択中のモデルが今も使えるかを、起動時に提供元の一覧で確かめる（半日に1回。会話は送らないのでクレジットは使わない）
+async function checkChoices(){
+ if(Date.now()-Number(localStorage.conetChecked||0)<12*36e5)return
+ const services=[...new Set(choices.map(m=>m.provider))].filter(k=>k!=='dsKey'&&providers[k]&&(k!=='gmKey'||keys(k).length))
+ if(!services.length)return
+ const before=new Set(choices.filter(isDead).map(uid)),found=[]
+ await Promise.all(services.map(async service=>{
+ try{
+ const key=keys(service)[0],r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify({provider:service,catalog:true})})
+ if(!r.ok)return
+ const data=await r.json();if(data.models?.length)found.push([service,data])
+ }catch{}
+ }))
+ if(!found.length)return
+ // 別のタブで選び直していることがあるので、保存されている最新の選択に反映する
+ let list=choices;try{list=JSON.parse(localStorage.conetModels)||choices}catch{}
+ for(const [service,data] of found)list=applyCatalog(list,service,data)
+ try{localStorage.conetModels=JSON.stringify(list);if(found.length===services.length)localStorage.conetChecked=String(Date.now())}catch{return}
+ choices=list;fillMenu();refresh()
+ const fresh=choices.filter(m=>isDead(m)&&!before.has(uid(m)))
+ if(fresh.length&&!notice.textContent)notice.textContent='選択中のモデルのうち '+fresh.length+'件が使えません（'+fresh.slice(0,2).map(shortName).join('、')+(fresh.length>2?' など':'')+'）。「モデル選択」でまとめて外せます。'
+}
 function record(value){
  return new Promise((resolve,reject)=>{
  const db=indexedDB.open('conet-vault',1)
@@ -2119,7 +2158,7 @@ drawHistory()
 prefs.inert=true
 const shell=[document.querySelector('main'),document.querySelector('aside')]
 for(const x of shell)x.inert=true
-restoreKeys().finally(()=>{prefs.inert=false;refresh();ConetPix.resume()})
+restoreKeys().finally(()=>{prefs.inert=false;refresh();ConetPix.resume();setTimeout(checkChoices,1500)})
 let loadProblem=''
 ConetStore.load({
  get:()=>chats,

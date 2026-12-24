@@ -32,6 +32,45 @@ async function geminiFreeIds(){
 // モデルIDの版表記（-001・-latest・-preview-09-2026 など）を外して料金ページの名前とそろえる
 const geminiBase=id=>{let t=String(id).replace(/^models\//,''),prev;do{prev=t;t=t.replace(/-(?:\d{3}|latest|preview(?:-\d{2}-\d{4})?|exp(?:-\d{4})?)$/,'')}while(t!==prev);return t}
 const geminiSkip=/(tts|live|transcribe|image|embedding|robotics|audio|aqa|imagen|veo|lyria|decision|computer-use|genie|omni)/i
+// NVIDIA：公式カタログ（build.nvidia.com と同じ公開情報）で、無料で使える会話モデルかを確かめる。半日ごとに読み直す
+// 返り値は Map（記号を除いた名前 → {free,chat}）。読めない・形が変わったときは null（この照合をしない）
+const NGC_URL='https://api.ngc.nvidia.com/v2/search/catalog/resources/ENDPOINT?q='+encodeURIComponent(JSON.stringify({query:'orgName:qc69jvmznzxy',page:0,pageSize:300}))
+const ngcCache=globalThis.__conetNgc||(globalThis.__conetNgc={time:0,map:null})
+const plainName=s=>String(s).split('/').pop().toLowerCase().replace(/[^a-z0-9]/g,'')
+async function nvidiaCatalog(){
+ if(ngcCache.map&&Date.now()-ngcCache.time<12*60*60*1000)return ngcCache.map
+ try{
+ const r=await fetch(NGC_URL,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(8000)})
+ if(r.ok){
+ const d=await r.json(),map=new Map()
+ for(const g of d.results||[])for(const x of g.resources||[]){
+ const tags=(x.labels||[]).filter(l=>l?.key==='general').flatMap(l=>l.values||[]).map(v=>String(v).toLowerCase())
+ map.set(plainName(x.name),{free:tags.includes('free endpoint'),chat:tags.includes('chat')})
+ }
+ if(map.size>=20&&!(d.resultPageTotal>1)){ngcCache.map=map;ngcCache.time=Date.now();return map}
+ }
+ }catch{}
+ return ngcCache.map
+}
+// OpenRouter：モデルごとの直近の成功率（%）。10分は再利用する。分からないときは null
+const uptimeCache=globalThis.__conetUptime||(globalThis.__conetUptime=new Map())
+async function uptimeOf(id){
+ const had=uptimeCache.get(id)
+ if(had&&Date.now()-had.time<10*60*1000)return had.rate
+ let rate=null
+ try{
+ const r=await fetch('https://openrouter.ai/api/v1/models/'+id+'/endpoints',{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)})
+ if(!r.ok)return null
+ // 接続先が複数あるときは、いちばん良いものに合わせる
+ for(const e of (await r.json()).data?.endpoints||[]){
+ const seen=[e.uptime_last_30m,e.uptime_last_1d].filter(v=>typeof v==='number')
+ if(seen.length)rate=Math.max(rate??0,Math.min(...seen))
+ }
+ }catch{return null}
+ uptimeCache.set(id,{time:Date.now(),rate})
+ return rate
+}
+const WEAK=90
 // 提供元のエラーメッセージを短く安全な文字列にする（キーらしき文字列は伏せる）
 function upstreamMessage(raw){
  let text=''
@@ -76,6 +115,23 @@ module.exports=async(req,res)=>{
  // NVIDIA API Catalog の /models には料金・入出力形式の情報が無いため、ID から会話用でないモデルを除外する
  const nvidiaSkip=/(embed|rerank|retriev|guard|safety|reward|moderation|parse|ocr|clip|asr|tts|whisper|parakeet|canary|riva|deplot|kosmos|flux|diffusion|sdxl|bge|grounding|detector|segment|esm2|molmim|diffdock|genmol|alphafold|openfold|proteinmpnn|evo2|maisi|vista3d|audio2face|fourcastnet|corrdiff)/i
  const nvidiaVision=/(?:^|[\/_.-])(?:vl|vlm|vila|neva)(?:$|[\/_.-])|vision|multimodal|llama-4|gemma-[34]|cosmos-reason|kimi-k2[.]5/i
+ // 一覧に載っていても、ふつうの会話には使えないモデル。理由を返す（使えるなら空文字）
+ function unfit(id,x){
+ if(/[-:]batch$/i.test(id))return 'まとめて処理する専用'
+ if(/(?:^|[\/_.-])(?:decision|decider|gliner\d*|pii)(?:$|[\/_.:-])/i.test(id))return '分類・検出専用'
+ if(/starcoder/i.test(id))return 'コード補完専用'
+ if(service==='vercel'){
+ const output=x.modalities?.output
+ if(Array.isArray(output)&&output.includes('image'))return '画像生成用'
+ if(/guard|moderation/i.test(id))return '安全判定用'
+ if(/^morph\//i.test(id))return 'コード編集専用'
+ if(/hy-mt|translat/i.test(id))return '翻訳専用'
+ }
+ // 受け付ける設定がツールの指定だけのモデルは、文章を返さない
+ const params=x.supported_parameters
+ if(free&&Array.isArray(params)&&params.length&&params.every(p=>/^(parallel_)?tool(s|_choice|_calls)$/.test(p)))return 'ツール呼び出し専用'
+ return ''
+ }
  let verified
  function allowed(id,x){
  if(service==='vercel')return (x.type??'language')==='language'&&!x.deprecated_at
@@ -226,13 +282,22 @@ module.exports=async(req,res)=>{
  if(!knownFree||[401,403].includes(listed.status))return res.status(listed.status||502).json({error:'モデル一覧を取得できませんでした（'+(listed.status||502)+'）'+(listed.detail?'　'+listed.detail:'')})
  verified={id:model,image:null,reason:null,unlisted:true}
  }else{
- const items=listed.items
+ const items=listed.items,hidden={}
+ // NVIDIA：終了したモデルも一覧に残るので、公式カタログと照合する。照合の誤りで送信まで止めないよう、一覧と接続確認だけで使う
+ let ngc=service==='nvidia'&&(req.body.catalog||check)?await nvidiaCatalog():null
+ if(ngc){
+ const ids=items.map(x=>typeof x==='string'?x:x?.id).filter(id=>typeof id==='string'&&!nvidiaSkip.test(id)&&!unfit(id,{}))
+ if(ids.filter(id=>ngc.has(plainName(id))).length<ids.length/2)ngc=null
+ }
+ const closed=id=>{if(!ngc)return '';const c=ngc.get(plainName(id));return !c?'提供終了の可能性':!c.free?'無料枠なし':!c.chat?'会話用ではない':''}
  const models=items.map(x=>{
  if(!x)return null
  const id=typeof x==='string'?x:x.id||x.model
  if(typeof id!=='string'||!id.trim())return null
  const arch=x.architecture||{},input=arch.input_modalities||x.input_modalities||x.modalities?.input,output=arch.output_modalities||x.output_modalities||x.modalities?.output
  if(!allowed(id,x))return null
+ const why=unfit(id,x)||closed(id)
+ if(why){hidden[id]=why;return null}
  if(Array.isArray(output)&&!output.includes('text')||Array.isArray(input)&&!input.includes('text'))return null
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
  const rate=service==='vercel'?'有料':'無料'
@@ -240,7 +305,7 @@ module.exports=async(req,res)=>{
  if(service==='pollinations'){
  const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
  const p=x.pricing||{}
- return {id,name:typeof x.title==='string'?x.title:id,rate,image:Array.isArray(input)?input.includes('image'):null,chat:true,reason:x.reasoning===true||(Array.isArray(x.supported_parameters)&&x.supported_parameters.includes('reasoning_effort')),effort:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning_effort'):false,out:Number(x.top_provider?.max_completion_tokens)||undefined,price:{in:perM(p.promptTextTokens),out:perM(p.completionTextTokens),cache:perM(p.promptCachedTokens)},credit:pollinationsFree(x)?'free':'quest',community:x.community===true}
+ return {id,name:typeof x.title==='string'?x.title:id,rate,image:Array.isArray(input)?input.includes('image'):null,chat:true,reason:x.reasoning===true||(Array.isArray(x.supported_parameters)&&x.supported_parameters.includes('reasoning_effort')),effort:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning_effort'):false,out:Number(x.top_provider?.max_completion_tokens)||undefined,price:{in:perM(p.promptTextTokens),out:perM(p.completionTextTokens),cache:perM(p.promptCachedTokens)},credit:pollinationsFree(x)?'free':'quest',community:x.community===true,...(x.health?.status==='degraded'?{weak:Math.round(Number(x.health.success_rate)||0)}:{})}
  }
  // Vercel：100万トークンあたりの料金と、このキー（チーム）で使えるか（無料クレジット可／有料クレジットのみ）
  const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
@@ -250,7 +315,10 @@ module.exports=async(req,res)=>{
  const image=Array.isArray(input)?input.includes('image'):service==='nvidia'&&nvidiaVision.test(id)?true:['openrouter/free','deepseek-flash','nvidia/nemotron-3.5-super-vl-120b-a12b'].includes(id)?true:['orcarouter/free','deepseek-v4-pro'].includes(id)?false:null
  return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):Array.isArray(x.tags)?x.tags.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens||(service==='vercel'?x.max_tokens:0))||undefined,...(x.reasoning?.mandatory===true?{must:true}:{}),price,credit,creditNote:typeof elig?.reason==='string'?elig.reason.slice(0,120):undefined}
  }).filter(Boolean)
- if(req.body.catalog)return res.json({models})
+ if(req.body.catalog){
+ if(free)await Promise.all(models.slice(0,60).map(async m=>{const rate=await uptimeOf(m.id);if(rate!==null&&rate<WEAK)m.weak=Math.round(rate)}))
+ return res.json({models,hidden})
+ }
  verified=models.find(m=>m.id===model)
  if(check&&service==='nvidia'){
  if(!req.headers.authorization)return res.status(401).end()
@@ -264,6 +332,7 @@ module.exports=async(req,res)=>{
  return res.json({ok:true,listing:true,count:models.length,inference:!!answer?.choices?.length,model:target.id,status:p.status})
  }catch{return res.json({ok:true,listing:true,count:models.length,inference:false,model:target.id})}
  }
+ if(!verified&&hidden[model])return res.status(422).json({error:model+' は会話に使えないモデルです（'+hidden[model]+'）。「モデル選択」から外してください',unavailable:'gone'})
  if(!verified)return res.status(422).json({error:service==='vercel'?'Vercel AI Gateway の会話モデルとして確認できません':service==='gemini'?'Gemini の無料枠で使える会話モデルとして確認できません':'無料の会話モデルとして確認できません'})
  }
  }catch{return res.status(502).json({error:'モデル一覧を取得できませんでした'})}

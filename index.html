@@ -88,7 +88,7 @@ pre button:hover{background:#ffffff20}
 <p>検索と生成には契約に応じて料金がかかります。DeepSeek Flash・V4 Proの概算は2026年12月の米ドル単価を使用し、中国の祝日や割引は含みません。</p></div>
 <div>
 <div class=row><h4 id=countModels>使用中</h4><button id=probeModels class=end title="選択中のモデルに短い依頼を1回ずつ送って、呼び出せるか確かめます">✓ 動作確認</button><button id=reloadModels>↻ 一覧を更新</button></div>
-<div id=picked></div>
+<div id=picked></div><button id=dropDead type=button hidden></button>
 <div id=services></div>
 <input type=search id=findModel placeholder="モデル名・IDで絞り込み" aria-label="モデルを検索">
 <div id=loadInfo role=status></div>
@@ -583,6 +583,8 @@ main #tabs:after{content:'';flex:100 1 0}
 .mdTable th,.mdTable td{padding:8px 12px;border-bottom:1px solid var(--edge);text-align:start;vertical-align:top;min-width:5em}
 .mdTable th{background:#f3ebdf;font-weight:700}.mdTable tr:last-child td{border-bottom:0}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
+ /* v49: 使えないモデル */
+#picked .dead{color:#a33a2a;border-color:#dfb3aa}#dropDead{margin:8px 0 4px;border:1px solid #dfb3aa;color:#a33a2a;font-weight:700}#dropDead[hidden]{display:none}
  /* v48: PixAI */
 .pix{margin:-.35em 0 1em;white-space:normal}.pixRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pixGo{border:0;background:#176858;color:#fff;font-weight:700;font-size:13px;padding:9px 16px;border-radius:999px}.pixGo:disabled{opacity:.55}
@@ -602,4 +604,4 @@ main #tabs:after{content:'';flex:100 1 0}
 #pixPrefs .row>*{margin-top:0;margin-bottom:0}#pixPrefs .row{align-items:center}#pixPrefs label .row *{font-weight:400}#pixPrefs>small{display:block;margin:4px 0 0}#pixPrefs>small:empty{display:none}#pixPrefs>small button{padding:4px 8px;display:inline-block}
 #pixPrefs textarea{border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font-size:14px!important;line-height:1.5;resize:vertical}#pixPrefs{padding-bottom:0}#pixPrefs .pixBottom{position:sticky;bottom:0;background:#fbf6ee;padding:12px 0 16px;margin:14px 0 0;border-top:1px solid var(--edge);z-index:1}#pixPrefs .pixBottom small{flex:1;margin:0}#pixPrefs [data-p=save]{background:#176858;color:#fff;font-weight:700;padding:11px 22px}
 </style>
-<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=48"></script><script src="/computer.js?v=37"></script></html>
+<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=49"></script><script src="/computer.js?v=37"></script></html>
