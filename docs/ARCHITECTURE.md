@@ -80,7 +80,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 ## ModelScope（msKey）
 
-接続先は国際版 `api-inference.modelscope.ai`。`/models` は鍵なしで取れるがIDだけなので、画像対応などは `modelscope.ai/api/v1/models/{id}` の `Tasks` で確かめる（`msTask`）。`:` を含むIDは外部の提供元向けなので除外。鍵の確認は `openapi/v1/users/me`。消費量は公開されていないため、呼び出し回数（`meta.cost.calls`）を Magicube の幅（1回0.5〜2）で表示する。
+接続先は国際版 `api-inference.modelscope.ai`。`/models` は鍵なしで取れるがIDだけなので、画像対応などは `modelscope.ai/api/v1/models/{id}` の `Tasks` で確かめる（`msTask`）。`:` を含むIDは外部の提供元向けなので除外。公開一覧には呼び出せないモデルも載るため、実際に使えた `deepseek-ai/` と `Qwen/` だけを表示する。鍵の確認は `openapi/v1/users/me`。消費量は公開されていないため、呼び出し回数（`meta.cost.calls`）を Magicube の幅（1回0.5〜2）で表示する。
 
 ## 会話に使えないモデルの除外
 

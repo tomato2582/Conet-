@@ -89,7 +89,7 @@ if(mock){
  // ModelScope：一覧・モデル情報・トークン確認（会話は下の共通の偽応答を使う）
  if(u.includes('modelscope.ai/openapi/'))return json({success:true})
  if(u.includes('modelscope.ai/api/v1/models/'))return json({Data:{Tasks:[{Name:'text-generation'}]}})
- if(u.includes('api-inference.modelscope.ai')&&u.endsWith('/models'))return json({data:[{id:'mock/Qwen3-chat'},{id:'mock/Qwen3-chat:auto'},{id:'mock/CompassJudger'}]})
+ if(u.includes('api-inference.modelscope.ai')&&u.endsWith('/models'))return json({data:[{id:'Qwen/Qwen3-chat'},{id:'Qwen/Qwen3-chat:auto'},{id:'Qwen/CompassJudger'}]})
  // Cloudflare：料金ページの注記とモデル一覧（会話は下の共通の偽応答を使う）
  if(u.includes('developers.cloudflare.com'))return new Response('Some models require a paid billing method. This applies to `@cf/mock/paid`.')
  if(u.includes('api.cloudflare.com')&&u.includes('/models/search')){

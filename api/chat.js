@@ -169,6 +169,8 @@ module.exports=async(req,res)=>{
  // 設定では直らない失敗：一覧にあるが呼び出せない（gone）／提供元で一時停止中（down）
  function kindOf(status,raw=''){
  if(/DEGRADED function|function cannot be invoked|function (?:is )?(?:not ready|inactive|unavailable)|no (?:healthy|available) (?:instances|workers|replicas)/i.test(raw))return 'down'
+ // ModelScope は呼び出せないモデルに 400 や 401 を返す
+ if(service==='modelscope'&&/has no provider supported|model does not exist or you do not have access/i.test(raw))return 'gone'
  if(status===404&&!(free&&/data policy|privacy|guardrail|no endpoints/i.test(raw)))return 'gone'
  return ''
  }
@@ -185,6 +187,8 @@ module.exports=async(req,res)=>{
  if(x.ended)return '提供終了'
  if(/guard|safeguard|translat|indictrans|m2m100|sqlcoder|embed|rerank|-lora(?:$|-)/i.test(id))return '会話用ではない'
  }
+ // ModelScope：公開一覧には呼び出せないモデルも載る。実際に使えた提供元（DeepSeek・Qwen公式）だけを残す
+ if(service==='modelscope'&&!/^(deepseek-ai|Qwen)\//.test(id))return 'APIで使えない'
  if(service==='modelscope'&&/judger|sqlcoder|xiyansql|image-edit|qwen-image|embed|rerank|guard|-asr|-tts/i.test(id))return '会話用ではない'
  if(service==='vercel'){
  const output=x.modalities?.output
@@ -454,7 +458,7 @@ module.exports=async(req,res)=>{
  if(!to)return res.json({status:401,kind:'key',detail:CF_KEY_HELP})
  const p=await fetch(to.url,{...options,headers:{...options.headers,Authorization:to.auth},method:'POST',body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}),signal:AbortSignal.timeout(40000)})
  const raw=p.ok?'':await p.text().catch(()=>'')
- if([401,403].includes(p.status))return res.json({status:p.status,kind:'key',detail:upstreamMessage(raw)})
+ if([401,403].includes(p.status)&&!kindOf(p.status,raw))return res.json({status:p.status,kind:'key',detail:upstreamMessage(raw)})
  return res.json({status:p.status,kind:p.ok?'ok':kindOf(p.status,raw)||(TRANSIENT.includes(p.status)?'busy':'error'),detail:upstreamMessage(raw)})
  }catch{return res.json({status:0,kind:'busy',detail:'応答がありませんでした'})}
  }

@@ -653,19 +653,27 @@ test('Cloudflare：アカウントIDがないキーは、外へ送らずに理�
 })
 
 // ---- ModelScope（v51） ----
-const msMock=()=>mock(url=>url.includes('/openapi/')?json({},401):url.includes('/api/v1/models/')?json({Data:{Tasks:[{Name:url.includes('draw')?'text-to-image-synthesis':'image-text-to-text'}]}}):url.endsWith('/models')?json({data:[{id:'a/Qwen3-v'},{id:'a/Qwen3-v:auto'},{id:'a/CompassJudger'},{id:'a/draw'}]}):stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
+const msMock=()=>mock(url=>url.includes('/openapi/')?json({},401):url.includes('/api/v1/models/')?json({Data:{Tasks:[{Name:url.includes('draw')?'text-to-image-synthesis':'image-text-to-text'}]}}):url.endsWith('/models')?json({data:[{id:'Qwen/Qwen3-v'},{id:'Qwen/Qwen3-v:auto'},{id:'Qwen/CompassJudger'},{id:'Qwen/draw'},{id:'zai-org/GLM-x'}]}):stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'[DONE]']))
 test('ModelScope：外部提供元向けと会話用でないモデルを外し、画像対応を調べる',async()=>{
  msMock()
  const r=JSON.parse((await call({provider:'msKey',catalog:true},'Bearer ms-x')).out)
- assert.deepEqual(r.models.map(m=>m.id),['a/Qwen3-v']);assert.equal(r.models[0].image,true)
- assert.deepEqual(Object.keys(r.hidden).sort(),['a/CompassJudger','a/draw'])
+ assert.deepEqual(r.models.map(m=>m.id),['Qwen/Qwen3-v']);assert.equal(r.models[0].image,true)
+ assert.deepEqual(Object.keys(r.hidden).sort(),['Qwen/CompassJudger','Qwen/draw','zai-org/GLM-x'])
 })
 test('ModelScope：会話は国際版へ送り、呼び出し回数を返す。無効なトークンは401',async()=>{
  msMock()
- const r=await call({provider:'msKey',model:'a/Qwen3-v',thinkLevel:'off',messages:[{role:'user',content:'a'}]},'Bearer ms-x')
+ const r=await call({provider:'msKey',model:'Qwen/Qwen3-v',thinkLevel:'off',messages:[{role:'user',content:'a'}]},'Bearer ms-x')
  assert.equal(text(r.out),'やあ')
  const c=calls.find(c=>c.url==='https://api-inference.modelscope.ai/v1/chat/completions')
  assert.deepEqual(JSON.parse(c.init.body).chat_template_kwargs,{enable_thinking:false})
  assert.equal(events(r.out).find(e=>e.meta).meta.cost.calls,1)
  assert.equal((await call({provider:'msKey',check:true,model:''},'Bearer ms-bad')).code,401)
+})
+test('ModelScope：呼び出せないモデルの401は、キーの間違いではなく使えないモデルとして伝える',async()=>{
+ const gone='The model does not exist or you do not have access to it.'
+ mock(url=>url.includes('/api/v1/models/')?json({Data:{}}):url.endsWith('/models')?json({data:[{id:'Qwen/x'}]}):json({error:{message:gone}},401))
+ const r=await call({provider:'msKey',model:'Qwen/x',messages:[{role:'user',content:'a'}]},'Bearer ms-y')
+ assert.match(r.out,/呼び出し不可/);assert.doesNotMatch(r.out,/APIキーが無効/)
+ const p=await call({provider:'msKey',model:'Qwen/x',messages:[{role:'user',content:'a'}],probe:true},'Bearer ms-y')
+ assert.equal(JSON.parse(p.out).kind,'gone')
 })

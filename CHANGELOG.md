@@ -1,5 +1,10 @@
 # 変更履歴
 
+## v52（2026-12-28）
+
+- ModelScope は、実際に使える `deepseek-ai/` と `Qwen/` のモデルだけを表示。
+- ModelScope の呼び出せないモデルを「APIキーが無効」ではなく「呼び出し不可」と表示して記憶する。
+
 ## v51（2026-12-28）
 
 - 接続先に ModelScope（国際版 modelscope.ai）を追加（msKey）。
