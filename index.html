@@ -70,6 +70,8 @@ pre button:hover{background:#ffffff20}
 <p>Gemini は無料枠のあるモデルだけを一覧に出します（Googleの料金ページで毎日確認）。請求先アカウント（Billing）を設定していないキーなら料金はかかりません。無料枠には1分・1日あたりの回数制限があり、送った内容はGoogleのサービス改善に使われることがあります。</p>
 <h4>Pollinations ・ 無料・🌱無料クレジット</h4><div id=plList></div><div class=row><button onclick="addKey('plKey')">＋ キー追加</button><a href=https://enter.pollinations.ai/keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Pollinations は「完全無料」と「🌱 無料クレジット（クエストで無料でもらえるクレジット）で使える」モデルだけを表示し、有料クレジット専用のモデルは出しません。完全無料のモデルもクレジット残高がプラスである必要があります。🌱のモデルは料金表のとおりクレジットを消費し、無料クレジットが足りないときに有料残高を持っていると、そちらから引かれます（有料残高がなければ料金はかかりません）。初回購入まで無料クレジットが使えないアカウントもあります。回答の下に今回の消費と残りを表示します。コミュニティ運営のモデルは第三者のサーバーを通るため、個人情報を送らないでください。</p>
+<h4>Cloudflare Workers AI ・ 無料枠</h4><div id=cfList></div><div class=row><button onclick="addKey('cfKey')">＋ キー追加</button><a href="https://dash.cloudflare.com/?to=/:account/ai/workers-ai" target=_blank rel=noreferrer>IDとトークンを取得 ↗</a></div>
+<p>Workers AI の画面の「Use REST API」で、<b>アカウントID</b>と<b>APIトークン</b>（Workers AI のテンプレート）の両方を取得してください。1日1万Neuronsまで無料です（日本時間の午前9時にリセット）。有料の支払い方法が必要なモデルは一覧に出しません。Workers Paid プランの場合、無料枠を超えた分は課金されます。回答の下に、使ったNeuronsの目安を表示します。</p>
 <h4>Vercel AI Gateway ・ クレジット消費</h4><div id=vgList></div><div class=row><button onclick="addKey('vgKey')">＋ キー追加</button><a href=https://vercel.com/ai-gateway target=_blank rel=noreferrer>キー取得 ↗</a></div>
 <p>Vercel AI Gateway は、モデルごとの料金でクレジットを消費します（Vercelの無料クレジットでも使えます）。モデル一覧には100万トークンあたりの料金と「無料クレジット可／有料クレジットのみ」を表示します（キー登録後に判定）。回答の下に今回の消費と利用後の残りクレジットを表示します。</p>
 <h4>DeepSeek公式 ・ 従量課金</h4><div id=dsList></div><div class=row><button onclick="addKey('dsKey')">＋ キー追加</button><a href=https://platform.deepseek.com/api_keys target=_blank rel=noreferrer>キー取得 ↗</a></div>
@@ -584,6 +586,7 @@ main #tabs:after{content:'';flex:100 1 0}
 .mdTable th{background:#f3ebdf;font-weight:700}.mdTable tr:last-child td{border-bottom:0}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
  /* v49: 使えないモデル */
+#cfList input[data-account]{display:block;width:100%;margin:8px 0 6px}
 #picked .dead{color:#a33a2a;border-color:#dfb3aa}#dropDead{margin:8px 0 4px;border:1px solid #dfb3aa;color:#a33a2a;font-weight:700}#dropDead[hidden]{display:none}
  /* v48: PixAI */
 .pix{margin:-.35em 0 1em;white-space:normal}.pixRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -604,4 +607,4 @@ main #tabs:after{content:'';flex:100 1 0}
 #pixPrefs .row>*{margin-top:0;margin-bottom:0}#pixPrefs .row{align-items:center}#pixPrefs label .row *{font-weight:400}#pixPrefs>small{display:block;margin:4px 0 0}#pixPrefs>small:empty{display:none}#pixPrefs>small button{padding:4px 8px;display:inline-block}
 #pixPrefs textarea{border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font-size:14px!important;line-height:1.5;resize:vertical}#pixPrefs{padding-bottom:0}#pixPrefs .pixBottom{position:sticky;bottom:0;background:#fbf6ee;padding:12px 0 16px;margin:14px 0 0;border-top:1px solid var(--edge);z-index:1}#pixPrefs .pixBottom small{flex:1;margin:0}#pixPrefs [data-p=save]{background:#176858;color:#fff;font-weight:700;padding:11px 22px}
 </style>
-<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=49"></script><script src="/computer.js?v=37"></script></html>
+<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=50"></script><script src="/computer.js?v=37"></script></html>

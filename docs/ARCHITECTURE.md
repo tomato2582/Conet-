@@ -74,6 +74,10 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 エラー時（バックグラウンドでない場合）は HTTP ステータスと `{"error":"説明"}` を返します。画面はこの説明をそのまま表示します。
 
+## Cloudflare Workers AI（cfKey）
+
+キーは `アカウントID:APIトークン` の1つの文字列で保存・送信し、`cfAccess` が接続先URLと認証ヘッダーに分ける。一覧は `/ai/models/search`（思考・画像・料金・文脈長・終了予定は `properties`）。有料の支払い方法が必要なモデルは料金ページの注記から読む（`cfPaidIds`）。`max_tokens` を省くと短く切れるため、未指定なら文脈長の4分の1（最大16384）を送る。料金は `meta.cost.unit='neurons'` とし、画面で1 Neuron = $0.000011 として換算する。
+
 ## 会話に使えないモデルの除外
 
 一覧（`catalog:true`）は `{models, hidden}` を返す。`hidden` は「モデルID → 外した理由」。

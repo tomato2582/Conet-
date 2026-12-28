@@ -614,3 +614,40 @@ test('NVIDIA：カタログが読めない・大半が一致しないときは�
  const r=await call({provider:'nvKey',model:'g/ended',messages:[{role:'user',content:'a'}]},freshKey())
  assert.equal(text(r.out),'やあ');assert.ok(!calls.some(c=>c.url.includes('ngc')))
 })
+
+// ---- Cloudflare Workers AI（v50） ----
+const CF_ID='0123456789abcdef0123456789abcdef',CF_TOKEN='t'.repeat(40),cfAuth=()=>'Bearer '+CF_ID+':'+CF_TOKEN
+const cfPrice={property_id:'price',value:[{unit:'per M input tokens',price:0.1},{unit:'per M output tokens',price:0.3}]}
+const cfProp=(id,value)=>({property_id:id,value})
+const cfList={result:[
+ {name:'@cf/a/chat',properties:[cfPrice,cfProp('context_window','24000')]},
+ {name:'@cf/a/think',properties:[cfPrice,cfProp('reasoning','true'),cfProp('reasoning_effort',{mandatory:true,supported_efforts:['low','high']})]},
+ {name:'@cf/a/paid',properties:[cfPrice]},
+ {name:'@cf/a/old',properties:[cfProp('planned_deprecation_date','2020-01-01')]},
+ {name:'@cf/meta/llama-guard-3-8b',properties:[]},
+ {name:'openai/gpt-other',properties:[]}]}
+const cfMock=()=>mock(url=>url.includes('developers.cloudflare.com')?new Response('Some models require a paid billing method. This applies to `@cf/a/paid`.'):url.includes('/models/search')?json(cfList):stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:1000000,completion_tokens:100}},'[DONE]']))
+test('Cloudflare：有料・終了・会話用でないモデルを外し、接続先はアカウントIDから作る',async()=>{
+ cfMock()
+ const r=JSON.parse((await call({provider:'cfKey',catalog:true},cfAuth())).out)
+ assert.deepEqual(r.models.map(m=>m.id),['@cf/a/chat','@cf/a/think'])
+ assert.deepEqual(r.hidden,{'@cf/a/paid':'有料プランが必要','@cf/a/old':'提供終了','@cf/meta/llama-guard-3-8b':'会話用ではない'})
+ assert.equal(r.models[1].must,true)
+ const list=calls.find(c=>c.url.includes('/models/search'))
+ assert.ok(list.url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+CF_ID+'/ai/'));assert.equal(list.init.headers.Authorization,'Bearer '+CF_TOKEN)
+})
+test('Cloudflare：上限を必ず送り、オフにできないモデルにはオフを送らず、Neuronsの目安を返す',async()=>{
+ cfMock()
+ const auth=cfAuth()
+ const r=await call({provider:'cfKey',model:'@cf/a/think',thinkLevel:'off',messages:[{role:'user',content:'a'}]},auth)
+ assert.equal(text(r.out),'やあ')
+ const c=calls.find(c=>c.url.endsWith('/ai/v1/chat/completions')),b=JSON.parse(c.init.body)
+ assert.equal(c.init.headers.Authorization,'Bearer '+CF_TOKEN);assert.equal(b.max_tokens,8000);assert.equal(b.chat_template_kwargs,undefined)
+ const cost=events(r.out).find(e=>e.meta).meta.cost
+ assert.equal(cost.unit,'neurons');assert.equal(cost.usd,0.10003)
+})
+test('Cloudflare：アカウントIDがないキーは、外へ送らずに理由を返す',async()=>{
+ cfMock()
+ const r=await call({provider:'cfKey',check:true,model:''},'Bearer '+CF_TOKEN)
+ assert.equal(r.code,401);assert.match(JSON.parse(r.out).error,/アカウントID/);assert.equal(calls.length,0)
+})

@@ -52,7 +52,7 @@ if(mock){
  }
  global.fetch=async(url,init={})=>{
  const u=String(url)
- if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai|pixai\.art|s\.pix\.ai/.test(u))return real(url,init)
+ if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai|pixai\.art|s\.pix\.ai|cloudflare\.com/.test(u))return real(url,init)
  const auth=init.headers?.Authorization||''
  const gkey=init.headers?.['x-goog-api-key']||''
  if(auth.endsWith(' bad'))return json({error:{message:'invalid key'}},401)
@@ -85,6 +85,12 @@ if(mock){
  {id:'openai/gpt-mock-mini',name:'GPT Mock mini',type:'language',max_tokens:16000,tags:['reasoning'],modalities:{input:['text','image'],output:['text']},pricing:{input:'0.00000015',output:'0.0000006'},...(auth?{model_eligibility:{status:'eligible'}}:{})},
  {id:'anthropic/claude-mock',name:'Claude Mock',type:'language',max_tokens:64000,tags:[],modalities:{input:['text'],output:['text']},pricing:{input:'0.000003',output:'0.000015'},...(auth?{model_eligibility:{status:'ineligible',reason:'Requires paid credits'}}:{})}]})
  if(u.endsWith('/credits'))return json({balance:(4.9-vgSpent).toFixed(6),total_used:(0.1+vgSpent).toFixed(6)})
+ }
+ // Cloudflare：料金ページの注記とモデル一覧（会話は下の共通の偽応答を使う）
+ if(u.includes('developers.cloudflare.com'))return new Response('Some models require a paid billing method. This applies to `@cf/mock/paid`.')
+ if(u.includes('api.cloudflare.com')&&u.includes('/models/search')){
+ const price={property_id:'price',value:[{unit:'per M input tokens',price:0.1},{unit:'per M output tokens',price:0.3}]}
+ return json({success:true,result:[{name:'@cf/mock/chat',properties:[price,{property_id:'context_window',value:'128000'},{property_id:'vision',value:'true'}]},{name:'@cf/mock/paid',properties:[price]},{name:'@cf/mock/thinker',properties:[price,{property_id:'reasoning',value:'true'}]}]})
  }
  // 公開情報：OpenRouterの成功率と、NVIDIAの公式カタログ
  if(/openrouter\.ai.*\/endpoints$/.test(u))return json({data:{endpoints:[{uptime_last_30m:u.includes('busy')?20:100,uptime_last_1d:99}]}})

@@ -71,10 +71,49 @@ async function uptimeOf(id){
  return rate
 }
 const WEAK=90
+// Cloudflare Workers AI：有料の支払い方法が必要なモデル（公式の料金ページの注記）。半日ごとに読み直す
+const CF_PAID_FALLBACK=['@cf/moonshotai/kimi-k2.6','@cf/moonshotai/kimi-k2.7-code','@cf/zai-org/glm-5.2','@cf/zai-org/glm-5.3','@cf/zai-org/glm-5.3-flash','@cf/deepseek-ai/deepseek-v4-flash-0731','@cf/deepseek-ai/deepseek-v4.1-flash-1017','@cf/deepseek-ai/deepseek-v4.1-flash-1214','@cf/deepseek-ai/deepseek-v4-pro-0813','@cf/thinkingmachines/inkling-2-small']
+const cfPaidCache=globalThis.__conetCfPaid||(globalThis.__conetCfPaid={time:0,ids:null})
+function parseCfPaid(text){
+ const note=String(text).match(/require a paid billing method[^\n]*/i)
+ return new Set(note?note[0].match(/@(?:cf|hf)\/[\w.\/-]+/g)||[]:[])
+}
+async function cfPaidIds(){
+ if(cfPaidCache.ids&&Date.now()-cfPaidCache.time<12*60*60*1000)return cfPaidCache.ids
+ try{
+ const r=await fetch('https://developers.cloudflare.com/workers-ai/platform/pricing/index.md',{redirect:'follow',signal:AbortSignal.timeout(8000)})
+ if(r.ok){const ids=parseCfPaid(await r.text());if(ids.size){cfPaidCache.ids=ids;cfPaidCache.time=Date.now();return ids}}
+ }catch{}
+ return cfPaidCache.ids||new Set(CF_PAID_FALLBACK)
+}
+// Cloudflare のキーは「アカウントID:APIトークン」。接続先のURLと認証ヘッダーに分ける
+function cfAccess(auth){
+ const m=/^Bearer\s+([0-9a-f]{32}):([\w-]{20,200})$/i.exec(auth||'')
+ return m?{base:'https://api.cloudflare.com/client/v4/accounts/'+m[1]+'/ai',auth:'Bearer '+m[2]}:null
+}
+const CF_KEY_HELP='Cloudflare はアカウントID（32文字）とAPIトークンの両方を登録してください'
+// モデル一覧（公式の Models Search）を、このアプリの形にする
+async function cfModels(access,paid){
+ const r=await fetch(access.base+'/models/search?task='+encodeURIComponent('Text Generation')+'&per_page=200',{headers:{Authorization:access.auth,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
+ if(!r.ok){
+ const raw=await r.text().catch(()=>'')
+ return {r,status:r.status===400&&/authentication|9106|invalid.{0,20}token/i.test(raw)?401:r.status,raw}
+ }
+ const items=((await r.json()).result||[]).filter(x=>typeof x?.name==='string').map(x=>{
+ const prop=Object.fromEntries((x.properties||[]).map(p=>[p.property_id,p.value]))
+ const rate=unit=>{const v=(Array.isArray(prop.price)?prop.price:[]).find(p=>p.unit===unit)?.price;return typeof v==='number'?v:null}
+ const effort=prop.reasoning_effort||{}
+ return {id:x.name,name:x.name.split('/').pop(),paid:paid.has(x.name)||String(prop.require_workers_paid)==='true',
+ ended:!!prop.planned_deprecation_date&&Date.parse(prop.planned_deprecation_date)<Date.now(),
+ vision:String(prop.vision)==='true',reasoning:String(prop.reasoning)==='true',must:effort.mandatory===true,efforts:Array.isArray(effort.supported_efforts),
+ context:Number(prop.context_window)||undefined,price:{in:rate('per M input tokens'),out:rate('per M output tokens'),cache:rate('per M cached input tokens')}}
+ })
+ return {r,status:200,items}
+}
 // 提供元のエラーメッセージを短く安全な文字列にする（キーらしき文字列は伏せる）
 function upstreamMessage(raw){
  let text=''
- try{let j=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(j))j=j[0];text=j?.error?.metadata?.raw||j?.error?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
+ try{let j=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(j))j=j[0];text=j?.error?.metadata?.raw||j?.error?.message||j?.errors?.[0]?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
  if(typeof text!=='string')text=JSON.stringify(text)
  return text.replace(/(sk|nvapi|tvly)-[\w-]{6,}/gi,'***').replace(/\s+/g,' ').trim().slice(0,240)
 }
@@ -97,7 +136,8 @@ module.exports=async(req,res)=>{
  ['dsKey',['deepseek','https://api.deepseek.com']],
  ['vgKey',['vercel','https://ai-gateway.vercel.sh/v1']],
  ['gmKey',['gemini','https://generativelanguage.googleapis.com/v1beta/openai']],
- ['plKey',['pollinations','https://gen.pollinations.ai/v1']]
+ ['plKey',['pollinations','https://gen.pollinations.ai/v1']],
+ ['cfKey',['cloudflare','']]
  ])
  const source=req.body?.provider||({'openrouter/free':'orKey','orcarouter/free':'ocKey','nvidia/nemotron-3.5-super-vl-120b-a12b':'nvKey','deepseek-flash':'dsKey','deepseek-v4-pro':'dsKey'})[model]
  if(!routes.has(source))return res.status(400).end()
@@ -105,6 +145,12 @@ module.exports=async(req,res)=>{
  const free=service==='openrouter'
  const deep=['deepseek-flash','deepseek-v4-pro']
  // OpenRouter 推奨のアプリ識別ヘッダー（混雑時の扱いや統計に使われる）
+ // Cloudflare はアカウントごとにURLが違うので、キーから接続先と認証ヘッダーを作る
+ const target=auth=>{
+ if(service!=='cloudflare')return {url:base+'/chat/completions',auth}
+ const a=cfAccess(auth)
+ return a?{url:a.base+'/v1/chat/completions',auth:a.auth}:null
+ }
  const appHeaders=free?{'HTTP-Referer':'https://conet-panda.vercel.app','X-Title':'Conet'}:{}
  // 設定では直らない失敗：一覧にあるが呼び出せない（gone）／提供元で一時停止中（down）
  function kindOf(status,raw=''){
@@ -120,6 +166,11 @@ module.exports=async(req,res)=>{
  if(/[-:]batch$/i.test(id))return 'まとめて処理する専用'
  if(/(?:^|[\/_.-])(?:decision|decider|gliner\d*|pii)(?:$|[\/_.:-])/i.test(id))return '分類・検出専用'
  if(/starcoder/i.test(id))return 'コード補完専用'
+ if(service==='cloudflare'){
+ if(x.paid)return '有料プランが必要'
+ if(x.ended)return '提供終了'
+ if(/guard|safeguard|translat|indictrans|m2m100|sqlcoder|embed|rerank|-lora(?:$|-)/i.test(id))return '会話用ではない'
+ }
  if(service==='vercel'){
  const output=x.modalities?.output
  if(Array.isArray(output)&&output.includes('image'))return '画像生成用'
@@ -137,6 +188,8 @@ module.exports=async(req,res)=>{
  if(service==='vercel')return (x.type??'language')==='language'&&!x.deprecated_at
  // Gemini：無料枠のある会話モデルだけ（Gemma は無料）
  if(service==='gemini')return x.free===true&&!geminiSkip.test(id)
+ // Cloudflare：自社で動かしているモデル（@cf/・@hf/）だけ。外部会社のモデルは別料金
+ if(service==='cloudflare')return /^@(cf|hf)\//.test(id)
  // Pollinations：有料クレジット専用・エージェント・特化型・停止中を除く。コミュニティ（第三者運営）は完全無料のものだけ
  if(service==='pollinations'){
  if(x.category!=='text'||x.paid_only===true||x.agent||x.is_specialized||x.health?.status==='down')return false
@@ -206,6 +259,14 @@ module.exports=async(req,res)=>{
  if(!r.ok){const raw=await r.text().catch(()=>'');return res.status(r.status===400&&/API[_ ]KEY|api key/i.test(raw)?401:r.status).end()}
  return res.json({ok:true})
  }
+ // Cloudflare：モデル一覧を読めれば認証OK
+ if(check&&service==='cloudflare'){
+ const access=cfAccess(req.headers.authorization)
+ if(!access)return res.status(401).json({error:CF_KEY_HELP})
+ const found=await cfModels(access,new Set()).catch(()=>null)
+ if(!found)return res.status(502).end()
+ return found.items?res.json({ok:true}):res.status(found.status).end()
+ }
  // Pollinations：キーの有効性と残りクレジット
  if(check&&service==='pollinations'){
  if(!req.headers.authorization)return res.status(401).end()
@@ -249,6 +310,17 @@ module.exports=async(req,res)=>{
  detail=/location is not supported/i.test(raw)?'この地域からは Gemini API を利用できません':status===401?'':upstreamMessage(raw)
  if([401,403].includes(status))return {status,detail}
  if(!TRANSIENT.includes(status))break
+ if(attempt<2)await sleep(retryDelay(r,attempt))
+ continue
+ }
+ if(service==='cloudflare'){
+ const access=cfAccess(headers.Authorization)
+ if(!access)return {status:401,detail:CF_KEY_HELP}
+ const found=await cfModels(access,await cfPaidIds())
+ r=found.r;status=found.status
+ if(found.items){catalogCache.set(cacheKey,{time:Date.now(),items:found.items});return {items:found.items}}
+ detail=status===404||/7003|could not route/i.test(found.raw)?'アカウントIDを確認してください':status===401?'':upstreamMessage(found.raw)
+ if([401,403,404].includes(status)||!TRANSIENT.includes(status))break
  if(attempt<2)await sleep(retryDelay(r,attempt))
  continue
  }
@@ -302,6 +374,7 @@ module.exports=async(req,res)=>{
  if(free&&(!Array.isArray(output)||!Array.isArray(input)))return null
  const rate=service==='vercel'?'有料':'無料'
  if(service==='gemini')return {id,name:x.name,rate,image:/^gemini-/.test(id)?true:null,chat:true,reason:x.thinking,out:x.out}
+ if(service==='cloudflare')return {id,name:x.name,rate,image:x.vision,chat:true,reason:x.reasoning,effort:x.efforts,context:x.context,price:x.price,...(x.must?{must:true}:{})}
  if(service==='pollinations'){
  const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
  const p=x.pricing||{}
@@ -346,7 +419,9 @@ module.exports=async(req,res)=>{
  // 動作確認：短い依頼を1回だけ送り、呼び出せるかを返す
  if(req.body.probe===true){
  try{
- const p=await fetch(base+'/chat/completions',{...options,method:'POST',body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}),signal:AbortSignal.timeout(40000)})
+ const to=target(req.headers.authorization)
+ if(!to)return res.json({status:401,kind:'key',detail:CF_KEY_HELP})
+ const p=await fetch(to.url,{...options,headers:{...options.headers,Authorization:to.auth},method:'POST',body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}),signal:AbortSignal.timeout(40000)})
  const raw=p.ok?'':await p.text().catch(()=>'')
  if([401,403].includes(p.status))return res.json({status:p.status,kind:'key',detail:upstreamMessage(raw)})
  return res.json({status:p.status,kind:p.ok?'ok':kindOf(p.status,raw)||(TRANSIENT.includes(p.status)?'busy':'error'),detail:upstreamMessage(raw)})
@@ -387,6 +462,8 @@ module.exports=async(req,res)=>{
  // 提供元の1回あたりの出力上限を超える値は送らない（超えると黙って打ち切る提供元がある）
  const cap=verified?.out>0?verified.out:0
  if(cap&&body.max_tokens>cap)body.max_tokens=cap
+ // Cloudflare は指定しないと回答が短く切れるので、必ず上限を送る（入力の余地を残して文脈の4分の1まで）
+ if(service==='cloudflare'&&!body.max_tokens)body.max_tokens=Math.min(16384,Math.floor((verified?.context||32000)/4))
  // 思考の量：モデル別の指定（off/low/medium/high）。共通設定のときは従来どおり思考モードのオン／オフだけを伝える
  const thinkLevel=['off','low','medium','high'].includes(req.body.thinkLevel)?req.body.thinkLevel:''
  const thinking=thinkLevel?thinkLevel!=='off':!!think
@@ -400,6 +477,12 @@ module.exports=async(req,res)=>{
  if(service==='gemini'&&thinkLevel&&verified?.reason)body.reasoning_effort=thinkLevel==='off'?'none':thinkLevel
  if(service==='pollinations'&&verified?.effort&&['low','medium','high'].includes(thinkLevel))body.reasoning_effort=thinkLevel
  if(service==='pollinations')body.stream_options={include_usage:true}
+ if(service==='cloudflare'){
+ body.stream_options={include_usage:true}
+ // モデル別に選んだときだけ伝える。思考をオフにできないモデルには「オフ」を送らない
+ if(verified?.reason&&thinkLevel==='off'&&!verified.must)body.chat_template_kwargs={enable_thinking:false}
+ if(verified?.effort&&['low','medium','high'].includes(thinkLevel))body.reasoning_effort=thinkLevel
+ }
  if(service==='deepseek'){
  body.thinking={type:think?'enabled':'disabled'}
  if(think)body.reasoning_effort=['low','high','max'].includes(req.body.effort)?req.body.effort:'high'
@@ -441,6 +524,8 @@ module.exports=async(req,res)=>{
  else if(free&&code===429&&/per-day|daily/i.test(detail))hint='　無料モデルの1日の上限に達しました（日本時間9時ごろリセット）。'
  else if(free&&code===429)hint='　無料モデルは混雑しやすいため、少し待つか別のモデルを選んでください。'
  else if(service==='gemini'&&code===429)hint=/limit: 0/i.test(detail)?'　このモデルはあなたのキーでは無料枠の対象外です。別のモデルを選んでください。':'　Gemini の無料枠の上限です（1分あたり・1日あたりの回数制限。1日分は日本時間の夕方にリセット）。'
+ else if(service==='cloudflare'&&code===429&&/neuron|daily/i.test(detail))hint='　Cloudflare の無料枠（1日1万Neurons）を使い切りました。日本時間の午前9時にリセットされます。'
+ else if(service==='cloudflare'&&/\bagree\b/i.test(detail))hint='　このモデルは初回に利用規約への同意が必要です。Cloudflare の Playground で一度「agree」と送ってください。'
  else if(service==='pollinations'&&code===402)hint='　Pollinations の 🌱クエストクレジットが足りません。enter.pollinations.ai の Quests で無料で増やせます。'
  return model+' ('+code+') '+(note||'モデルの提供元でエラーが発生しました')+(detail?'　詳細: '+detail:'')+hint
  }
@@ -604,7 +689,9 @@ module.exports=async(req,res)=>{
  const headTimer=setTimeout(()=>head.abort(),90000)
  let upstream
  try{
- upstream=await fetch(base+'/chat/completions',{...options,headers:{...options.headers,Authorization},method:'POST',body:JSON.stringify(body),signal:AbortSignal.any([signal,head.signal,stall.signal])})
+ const to=target(Authorization)
+ if(!to){clearTimeout(headTimer);result.error=CF_KEY_HELP;if(!job&&!begun)return res.status(401).json({error:result.error});continue keys}
+ upstream=await fetch(to.url,{...options,headers:{...options.headers,Authorization:to.auth},method:'POST',body:JSON.stringify(body),signal:AbortSignal.any([signal,head.signal,stall.signal])})
  }catch(e){
  clearTimeout(headTimer)
  if(signal.aborted)throw e
@@ -720,11 +807,11 @@ module.exports=async(req,res)=>{
  // 切れ方の診断（画面の回答下に小さく表示）
  result.meta={finish:finishCode||'',native:nativeCode||'',tokens:roundTokens??null,cap:body.max_tokens||cap||null,rounds,rethinks,thought:reasoningText.length,...(routed&&routed!==model?{model:routed.slice(0,120)}:{})}
  // Vercel：今回の消費（提供元の報告、無ければ料金表×トークン数）。クレジット制は利用後の残りも添える
- if(service==='vercel'||service==='pollinations'){
+ if(service==='vercel'||service==='pollinations'||service==='cloudflare'){
  const p=verified?.price||{}
  const est=((spent.in-spent.cached)*(p.in||0)+spent.cached*(p.cache??p.in??0)+spent.out*(p.out||0))/1e6
  const cost=spent.cost||est
- if(cost>0||spent.in||spent.out)result.meta.cost={usd:Math.round(cost*1e7)/1e7,estimated:!spent.cost,in:spent.in,out:spent.out}
+ if(cost>0||spent.in||spent.out)result.meta.cost={usd:Math.round(cost*1e7)/1e7,estimated:!spent.cost,in:spent.in,out:spent.out,...(service==='cloudflare'?{unit:'neurons'}:{})}
  }
  if((service==='vercel'||service==='deepseek'||service==='pollinations')&&(spent.in||spent.out||result.content)){
  const b=await balanceOf(usedKey||pool[0])
