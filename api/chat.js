@@ -110,12 +110,25 @@ async function cfModels(access,paid){
  })
  return {r,status:200,items}
 }
+// ModelScope：一覧はIDだけなので、画像に対応するか等はモデル情報の「タスク」で確かめる（半日ごと）
+const msTaskCache=globalThis.__conetMsTasks||(globalThis.__conetMsTasks=new Map())
+async function msTask(id){
+ const c=msTaskCache.get(id)
+ if(c&&Date.now()-c.time<12*60*60*1000)return c.task
+ try{
+ const r=await fetch('https://modelscope.ai/api/v1/models/'+id.split('/').map(encodeURIComponent).join('/'),{redirect:'follow',signal:AbortSignal.timeout(6000)})
+ if(!r.ok&&r.status!==404)return ''
+ const task=r.ok?String((await r.json()).Data?.Tasks?.[0]?.Name||''):''
+ msTaskCache.set(id,{time:Date.now(),task})
+ return task
+ }catch{return ''}
+}
 // 提供元のエラーメッセージを短く安全な文字列にする（キーらしき文字列は伏せる）
 function upstreamMessage(raw){
  let text=''
  try{let j=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(j))j=j[0];text=j?.error?.metadata?.raw||j?.error?.message||j?.errors?.[0]?.message||j?.message||j?.detail||(typeof j?.error==='string'?j.error:'')}catch{text=typeof raw==='string'?raw:''}
  if(typeof text!=='string')text=JSON.stringify(text)
- return text.replace(/(sk|nvapi|tvly)-[\w-]{6,}/gi,'***').replace(/\s+/g,' ').trim().slice(0,240)
+ return text.replace(/(sk|nvapi|tvly|ms)-[\w-]{6,}/gi,'***').replace(/\s+/g,' ').trim().slice(0,240)
 }
 function retryDelay(response,attempt){
  const after=Number(response?.headers?.get?.('retry-after'))
@@ -137,7 +150,8 @@ module.exports=async(req,res)=>{
  ['vgKey',['vercel','https://ai-gateway.vercel.sh/v1']],
  ['gmKey',['gemini','https://generativelanguage.googleapis.com/v1beta/openai']],
  ['plKey',['pollinations','https://gen.pollinations.ai/v1']],
- ['cfKey',['cloudflare','']]
+ ['cfKey',['cloudflare','']],
+ ['msKey',['modelscope','https://api-inference.modelscope.ai/v1']]
  ])
  const source=req.body?.provider||({'openrouter/free':'orKey','orcarouter/free':'ocKey','nvidia/nemotron-3.5-super-vl-120b-a12b':'nvKey','deepseek-flash':'dsKey','deepseek-v4-pro':'dsKey'})[model]
  if(!routes.has(source))return res.status(400).end()
@@ -171,6 +185,7 @@ module.exports=async(req,res)=>{
  if(x.ended)return '提供終了'
  if(/guard|safeguard|translat|indictrans|m2m100|sqlcoder|embed|rerank|-lora(?:$|-)/i.test(id))return '会話用ではない'
  }
+ if(service==='modelscope'&&/judger|sqlcoder|xiyansql|image-edit|qwen-image|embed|rerank|guard|-asr|-tts/i.test(id))return '会話用ではない'
  if(service==='vercel'){
  const output=x.modalities?.output
  if(Array.isArray(output)&&output.includes('image'))return '画像生成用'
@@ -188,6 +203,8 @@ module.exports=async(req,res)=>{
  if(service==='vercel')return (x.type??'language')==='language'&&!x.deprecated_at
  // Gemini：無料枠のある会話モデルだけ（Gemma は無料）
  if(service==='gemini')return x.free===true&&!geminiSkip.test(id)
+ // ModelScope：「:auto」などが付くIDは外部の提供元へ回すもの（別の鍵と料金が必要）なので出さない
+ if(service==='modelscope')return !id.includes(':')
  // Cloudflare：自社で動かしているモデル（@cf/・@hf/）だけ。外部会社のモデルは別料金
  if(service==='cloudflare')return /^@(cf|hf)\//.test(id)
  // Pollinations：有料クレジット専用・エージェント・特化型・停止中を除く。コミュニティ（第三者運営）は完全無料のものだけ
@@ -266,6 +283,13 @@ module.exports=async(req,res)=>{
  const found=await cfModels(access,new Set()).catch(()=>null)
  if(!found)return res.status(502).end()
  return found.items?res.json({ok:true}):res.status(found.status).end()
+ }
+ // ModelScope：Magicubeを使わない利用者情報の窓口でトークンを確かめる
+ if(check&&service==='modelscope'){
+ if(!req.headers.authorization)return res.status(401).end()
+ const r=await fetch('https://modelscope.ai/openapi/v1/users/me',{headers:{Authorization:req.headers.authorization,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)}).catch(()=>null)
+ if(!r)return res.status(502).end()
+ return r.ok?res.json({ok:true}):res.status(r.status).end()
  }
  // Pollinations：キーの有効性と残りクレジット
  if(check&&service==='pollinations'){
@@ -375,6 +399,7 @@ module.exports=async(req,res)=>{
  const rate=service==='vercel'?'有料':'無料'
  if(service==='gemini')return {id,name:x.name,rate,image:/^gemini-/.test(id)?true:null,chat:true,reason:x.thinking,out:x.out}
  if(service==='cloudflare')return {id,name:x.name,rate,image:x.vision,chat:true,reason:x.reasoning,effort:x.efforts,context:x.context,price:x.price,...(x.must?{must:true}:{})}
+ if(service==='modelscope')return {id,name:id.split('/').pop(),rate,image:null,chat:true,reason:/qwen[34]|glm-[45]/i.test(id)}
  if(service==='pollinations'){
  const perM=v=>{const n=Number(v);return Number.isFinite(n)?Math.round(n*1e6*10000)/10000:null}
  const p=x.pricing||{}
@@ -389,10 +414,16 @@ module.exports=async(req,res)=>{
  return {id,name:typeof x.name==='string'?x.name:id,rate,image,chat:Array.isArray(output)?output.includes('text'):null,reason:Array.isArray(x.supported_parameters)?x.supported_parameters.includes('reasoning'):Array.isArray(x.tags)?x.tags.includes('reasoning'):null,out:Number(x.top_provider?.max_completion_tokens||x.max_completion_tokens||(service==='vercel'?x.max_tokens:0))||undefined,...(x.reasoning?.mandatory===true?{must:true}:{}),price,credit,creditNote:typeof elig?.reason==='string'?elig.reason.slice(0,120):undefined}
  }).filter(Boolean)
  if(req.body.catalog){
+ if(service==='modelscope'){
+ await Promise.all(models.map(async m=>{m.task=await msTask(m.id);if(m.task)m.image=/image-text|multimodal|visual/i.test(m.task)}))
+ for(let i=models.length-1;i>=0;i--){const t=models[i].task;delete models[i].task;if(t&&!/text-generation|text2text|image-text|multimodal|chat/i.test(t)){hidden[models[i].id]='会話用ではない';models.splice(i,1)}}
+ }
  if(free)await Promise.all(models.slice(0,60).map(async m=>{const rate=await uptimeOf(m.id);if(rate!==null&&rate<WEAK)m.weak=Math.round(rate)}))
  return res.json({models,hidden})
  }
  verified=models.find(m=>m.id===model)
+ // 画像を送るときだけ、画像に対応するかを確かめる
+ if(service==='modelscope'&&verified&&Array.isArray(messages)&&messages.some(m=>Array.isArray(m?.content)))verified.image=/image-text|multimodal|visual/i.test(await msTask(model))
  if(check&&service==='nvidia'){
  if(!req.headers.authorization)return res.status(401).end()
  const target=verified||models.find(m=>/nemotron|llama|qwen|gemma|mistral|deepseek|phi/i.test(m.id))||models[0]
@@ -483,6 +514,10 @@ module.exports=async(req,res)=>{
  if(verified?.reason&&thinkLevel==='off'&&!verified.must)body.chat_template_kwargs={enable_thinking:false}
  if(verified?.effort&&['low','medium','high'].includes(thinkLevel))body.reasoning_effort=thinkLevel
  }
+ if(service==='modelscope'){
+ body.stream_options={include_usage:true}
+ if(verified?.reason&&thinkLevel==='off')body.chat_template_kwargs={enable_thinking:false}
+ }
  if(service==='deepseek'){
  body.thinking={type:think?'enabled':'disabled'}
  if(think)body.reasoning_effort=['low','high','max'].includes(req.body.effort)?req.body.effort:'high'
@@ -526,6 +561,8 @@ module.exports=async(req,res)=>{
  else if(service==='gemini'&&code===429)hint=/limit: 0/i.test(detail)?'　このモデルはあなたのキーでは無料枠の対象外です。別のモデルを選んでください。':'　Gemini の無料枠の上限です（1分あたり・1日あたりの回数制限。1日分は日本時間の夕方にリセット）。'
  else if(service==='cloudflare'&&code===429&&/neuron|daily/i.test(detail))hint='　Cloudflare の無料枠（1日1万Neurons）を使い切りました。日本時間の午前9時にリセットされます。'
  else if(service==='cloudflare'&&/\bagree\b/i.test(detail))hint='　このモデルは初回に利用規約への同意が必要です。Cloudflare の Playground で一度「agree」と送ってください。'
+ else if(service==='modelscope'&&code===429)hint='　ModelScope の Magicube が足りないか、混雑しています。Magicube は ModelScope にログインすると1日200もらえます（当日限り）。'
+ else if(service==='modelscope'&&[401,403].includes(code))hint='　ModelScope は Alibaba Cloud アカウントの連携と本人確認が必要です。modelscope.ai のトークンかも確認してください。'
  else if(service==='pollinations'&&code===402)hint='　Pollinations の 🌱クエストクレジットが足りません。enter.pollinations.ai の Quests で無料で増やせます。'
  return model+' ('+code+') '+(note||'モデルの提供元でエラーが発生しました')+(detail?'　詳細: '+detail:'')+hint
  }
@@ -813,6 +850,8 @@ module.exports=async(req,res)=>{
  const cost=spent.cost||est
  if(cost>0||spent.in||spent.out)result.meta.cost={usd:Math.round(cost*1e7)/1e7,estimated:!spent.cost,in:spent.in,out:spent.out,...(service==='cloudflare'?{unit:'neurons'}:{})}
  }
+ // ModelScope：消費はモデルの大きさで変わるため、呼び出した回数だけを伝える
+ if(service==='modelscope'&&result.content)result.meta.cost={usd:0,unit:'magicube',calls:rounds+1,estimated:true}
  if((service==='vercel'||service==='deepseek'||service==='pollinations')&&(spent.in||spent.out||result.content)){
  const b=await balanceOf(usedKey||pool[0])
  if(b)result.meta.balance=b

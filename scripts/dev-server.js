@@ -52,7 +52,7 @@ if(mock){
  }
  global.fetch=async(url,init={})=>{
  const u=String(url)
- if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai|pixai\.art|s\.pix\.ai|cloudflare\.com/.test(u))return real(url,init)
+ if(!/openrouter\.ai|nvidia\.com|orcarouter|deepseek\.com|ai-gateway\.vercel\.sh|googleapis\.com|ai\.google\.dev|pollinations\.ai|pixai\.art|s\.pix\.ai|cloudflare\.com|modelscope\.ai/.test(u))return real(url,init)
  const auth=init.headers?.Authorization||''
  const gkey=init.headers?.['x-goog-api-key']||''
  if(auth.endsWith(' bad'))return json({error:{message:'invalid key'}},401)
@@ -86,6 +86,10 @@ if(mock){
  {id:'anthropic/claude-mock',name:'Claude Mock',type:'language',max_tokens:64000,tags:[],modalities:{input:['text'],output:['text']},pricing:{input:'0.000003',output:'0.000015'},...(auth?{model_eligibility:{status:'ineligible',reason:'Requires paid credits'}}:{})}]})
  if(u.endsWith('/credits'))return json({balance:(4.9-vgSpent).toFixed(6),total_used:(0.1+vgSpent).toFixed(6)})
  }
+ // ModelScope：一覧・モデル情報・トークン確認（会話は下の共通の偽応答を使う）
+ if(u.includes('modelscope.ai/openapi/'))return json({success:true})
+ if(u.includes('modelscope.ai/api/v1/models/'))return json({Data:{Tasks:[{Name:'text-generation'}]}})
+ if(u.includes('api-inference.modelscope.ai')&&u.endsWith('/models'))return json({data:[{id:'mock/Qwen3-chat'},{id:'mock/Qwen3-chat:auto'},{id:'mock/CompassJudger'}]})
  // Cloudflare：料金ページの注記とモデル一覧（会話は下の共通の偽応答を使う）
  if(u.includes('developers.cloudflare.com'))return new Response('Some models require a paid billing method. This applies to `@cf/mock/paid`.')
  if(u.includes('api.cloudflare.com')&&u.includes('/models/search')){

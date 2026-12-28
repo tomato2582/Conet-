@@ -1,5 +1,11 @@
 # 変更履歴
 
+## v51（2026-12-28）
+
+- 接続先に ModelScope（国際版 modelscope.ai）を追加（msKey）。
+- `:auto` など外部の提供元へ回すIDと、会話用でないモデルは除外。
+- トークン確認は Magicube を消費しない窓口を使う。回答の下に消費の幅を表示。
+
 ## v50（2026-12-28）
 
 - 接続先に Cloudflare Workers AI を追加（cfKey）。アカウントIDとAPIトークンを登録する。

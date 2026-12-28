@@ -78,6 +78,10 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 キーは `アカウントID:APIトークン` の1つの文字列で保存・送信し、`cfAccess` が接続先URLと認証ヘッダーに分ける。一覧は `/ai/models/search`（思考・画像・料金・文脈長・終了予定は `properties`）。有料の支払い方法が必要なモデルは料金ページの注記から読む（`cfPaidIds`）。`max_tokens` を省くと短く切れるため、未指定なら文脈長の4分の1（最大16384）を送る。料金は `meta.cost.unit='neurons'` とし、画面で1 Neuron = $0.000011 として換算する。
 
+## ModelScope（msKey）
+
+接続先は国際版 `api-inference.modelscope.ai`。`/models` は鍵なしで取れるがIDだけなので、画像対応などは `modelscope.ai/api/v1/models/{id}` の `Tasks` で確かめる（`msTask`）。`:` を含むIDは外部の提供元向けなので除外。鍵の確認は `openapi/v1/users/me`。消費量は公開されていないため、呼び出し回数（`meta.cost.calls`）を Magicube の幅（1回0.5〜2）で表示する。
+
 ## 会話に使えないモデルの除外
 
 一覧（`catalog:true`）は `{models, hidden}` を返す。`hidden` は「モデルID → 外した理由」。
