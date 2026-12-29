@@ -86,6 +86,10 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 無料側（orKey）とは別のサービス `openrouter-paid`。無料側だけに `provider.max_price=0` を付ける。一覧は料金がかかる文章モデル。画面の `keys('opKey')` は専用キーが無ければ orKey を使う。消費は応答の `usage.cost`、残りは `/credits`（読めなければ `/key` の `limit_remaining`）。
 
+## 通常チャット
+
+`localStorage.conetPlain`。通常チャットで送った発言は `plain:true` を持ち、`messagesFor` は指示（system）を付けない。続きの生成も同じ扱い。画面は `body.plain` で隠す。
+
 ## 会話に使えないモデルの除外
 
 一覧（`catalog:true`）は `{models, hidden}` を返す。`hidden` は「モデルID → 外した理由」。

@@ -1033,6 +1033,9 @@ async function imagesFor(history,attachment=''){
 const textOf=content=>Array.isArray(content)?content.filter(x=>x.type==='text').map(x=>x.text).join('\n')+'\n[添付画像]':content
 function messagesFor(history,custom=cfg.rules||'',images=new Map()){
  const latest=history.at(-1)||{}
+ const turns=history.filter(m=>!m.failed&&!m.job).map(m=>({role:m.role,content:images.has(m)?[{type:'text',text:m.content},{type:'image_url',image_url:{url:images.get(m)}}]:m.content}))
+ // 通常チャットの発言には、指示を一切付けない
+ if(latest.plain)return turns
  const refs=cfg.refs?.map(r=>[r.title,r.body,r.on!==false])
  const content=[
  custom&&'【Conetの共通カスタム指示・最優先】\n'+custom+'\n【共通カスタム指示ここまで】',
@@ -1043,7 +1046,7 @@ function messagesFor(history,custom=cfg.rules||'',images=new Map()){
  ruleInstruction(latest.spec),
  custom&&'回答前に共通カスタム指示に照らし、各案の必須事項・禁止事項・出力形式・順序・言語を確認し、漏れや矛盾を修正する。指定外の前置きや確認報告は加えない。'
  ].filter(Boolean).join('\n')
- return [...(content?[{role:'system',content}]:[]),...history.filter(m=>!m.failed&&!m.job).map(m=>({role:m.role,content:images.has(m)?[{type:'text',text:m.content},{type:'image_url',image_url:{url:images.get(m)}}]:m.content}))]
+ return [...(content?[{role:'system',content}]:[]),...turns]
 }
 let beforeEdit=null
 function cancelEdit(restore=true){
@@ -1413,7 +1416,7 @@ function refresh(){
  attach.disabled=!vision()||!!busy
  attach.title=!vision()?'このモデルは画像非対応':'画像を添付'
  if(!vision())clearPhoto()
- searchNote.hidden=!cfg.unified||!active()
+ searchNote.hidden=plainOn()||!cfg.unified||!active()
  searchRoute.textContent=provider()==='dsKey'?'検索必須 ・ AIで検索語を作成 ＋ DeepSeek 検索 $0.00075':'検索必須 ・ AIが選んだ検索語をTavilyに送信'
  resetPrompt.disabled=!!busy
  roll.disabled=generating()
@@ -1591,6 +1594,22 @@ function applyView(){
 }
 bindScale(chatScale,chatValue,chatLess,chatMore,chatReset,'conetChatScale')
 bindScale(toolsScale,toolsValue,toolsLess,toolsMore,toolsReset,'conetToolsScale')
+// 通常チャット：指示とそのためのボタンを外して、そのまま会話する
+function plainOn(){return localStorage.conetPlain==='on'}
+function applyPlain(){
+ const on=plainOn()
+ document.body.classList.toggle('plain',on)
+ plainMode.setAttribute('aria-pressed',String(on))
+ q.placeholder=on?'通常チャット：話しかけてね':'Conet にメッセージを送る'
+}
+plainMode.onclick=()=>{
+ localStorage.conetPlain=plainOn()?'off':'on'
+ applyPlain();refresh()
+ notice.textContent=plainOn()?'通常チャットにしました（カスタム指示などは送りません）':'制作モードに戻しました'
+ const shown=notice.textContent
+ setTimeout(()=>{if(notice.textContent===shown)notice.textContent=''},2400)
+}
+applyPlain()
 showTools.checked=localStorage.conetTools!=='off'
 showTools.onchange=()=>{applyView();localStorage.conetTools=showTools.checked?'on':'off'}
 foldTools.onclick=()=>{showTools.checked=!showTools.checked;showTools.onchange()}
@@ -1975,16 +1994,18 @@ async function submitChat(random){
  if(!token())return settings()
  if(reading){notice.textContent='画像の準備中です';return}
  if(current.at(-1)?.job){notice.textContent='生成中です。別のチャットは利用できます。';return}
- const attachment=photo,asyncMode=localStorage.bg!=='off',mustSearch=!!cfg.unified
+ const plain=plainOn()&&!random
+ if(plain&&!q.value.trim()&&!photo)return
+ const attachment=photo,asyncMode=localStorage.bg!=='off',mustSearch=!plain&&!!cfg.unified
  const originalText=q.value.trim(),prefix='完全ランダムで画像生成用プロンプトを作成してください。'
- const input=random?(originalText.startsWith(prefix)?originalText:prefix+(originalText?'\n'+originalText:'')):originalText||'お任せ'
+ const input=random?(originalText.startsWith(prefix)?originalText:prefix+(originalText?'\n'+originalText:'')):originalText||(plain?'この画像を見て':'お任せ')
  const original=current,idx=editAt,previousDraft=beforeEdit,paid=provider()==='dsKey',modelName=active().id,service=provider()
  if(!paid&&mustSearch&&!vault.tavKey){settings();tavStatus.textContent='検索用キーを入力してください';tavKey.focus();return}
- let spec=promptSpec()
+ let spec=plain?undefined:promptSpec()
  if(random){
  try{spec={...spec,prompts:spec?.prompts??1,plan:generatePlan(spec)}}
  catch(e){notice.textContent=e.message;return}
- }else{
+ }else if(!plain){
  const fixed=pinned(lottery).map(w=>[w.tag,w.desc])
  if(fixed.length)spec={...spec,fixed}
  }
@@ -1992,10 +2013,11 @@ async function submitChat(random){
  if(idx>=0){feed.replaceChildren();history.forEach(bubble)}
  clearDraft();cancelEdit(false);notice.textContent='';home.hidden=true
  busy=new AbortController();refresh()
- const custom=cfg.rules||''
+ const custom=plain?'':cfg.rules||''
  const user={role:'user',content:input,spec},reply={role:'assistant',content:'',model:modelName,modelName:shortName(active()),service}
  const counts=[['カスタム指示',custom],['話し方',cfg.tone||''],['ボタン',cfg.buttons||[]],['ワードバンク',cfg.bank||[]],['参考プロンプト',cfg.refs||[]]]
- user.settingsSummary=counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
+ if(plain)user.plain=true
+ else user.settingsSummary=counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
  if(idx>=0)user.edited=true
  feed.querySelectorAll('.regen,.endInfo').forEach(b=>b.remove())
  bubble(user);let out=bubble({role:'assistant',content:''})
@@ -2031,11 +2053,11 @@ async function submitChat(random){
  payload.messages.at(-1).content+='\n\n【今回の追加指定】選択中のボタン '+JSON.stringify(names)+' の説明にある全'+names.length+'件の指示を反映してください。'
  }
  // Reinforce only this request. Never append settings to the stored conversation or web query.
- const budget=lengthFor(active()),level=service==='dsKey'?'':thinkFor(active())
+ const budget=plain?0:lengthFor(active()),level=service==='dsKey'?'':thinkFor(active())
  if(level)payload.thinkLevel=level
  const thinkingOn=level?level!=='off':!!payload.think
  if(budget)payload.messages.at(-1).content+=lengthNote(budget)
- if(thinkingOn&&level==='low')payload.messages.at(-1).content+='\n\n【考え方】考える過程（思考）は要点だけにして短く済ませ、回答本文を書く余裕を残してください。'
+ if(!plain&&thinkingOn&&level==='low')payload.messages.at(-1).content+='\n\n【考え方】考える過程（思考）は要点だけにして短く済ませ、回答本文を書く余裕を残してください。'
  if(custom)payload.messages.at(-1).content+='\n\n【回答時の最優先条件・再掲】以下は同じ共通カスタム指示です。今回の依頼に適用し、複数案では各案で守ってください。\n'+custom+'\n【再掲ここまで】'
  if(attachment){
  const last=payload.messages.at(-1)
