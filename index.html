@@ -28,7 +28,7 @@
 <label class=setting><span>回答を読みやすく整形<small>見出し・太字・箇条書き・表などを整えて表示します。コピーされるのは元の文章のままです。</small></span><input type=checkbox id=prettyText></label>
 <p>変更はこのブラウザに自動保存されます。</p>
 <div class=backup><strong>バックアップ</strong><p>会話・添付画像・設定を1つのファイルにまとめます（APIキーは入りません）。機種変更やブラウザのデータ削除に備えられます。</p><div class=row><button id=backupSave>書き出す ↓</button><button id=backupLoad>復元する ↑</button><input hidden type=file id=backupFile accept=".json,application/json"></div><small id=backupInfo role=status></small></div></dialog>
-<main><header><button data-i=panel onclick="toggle()" aria-label=履歴></button><button id=model aria-haspopup=dialog aria-controls=modelMenu aria-expanded=false>モデルを追加</button><button id=plainMode aria-pressed=false aria-label=通常チャット title="通常チャット（指示を送らずに、そのまま会話する）">💬通常</button><button class=end id=foldTools data-i=sliders aria-label=制作ツールの表示切替 title=制作ツールの表示切替></button><button data-i=plus aria-label=新しいチャット onclick="openChat()"></button></header>
+<main><header><button data-i=panel onclick="toggle()" aria-label=履歴></button><button id=model aria-haspopup=dialog aria-controls=modelMenu aria-expanded=false>モデルを追加</button><button id=plainMode aria-pressed=false aria-label=通常チャット title="通常チャット（ボタン類を隠して、そのまま会話する）">💬通常</button><button class=end id=foldTools data-i=sliders aria-label=制作ツールの表示切替 title=制作ツールの表示切替></button><button data-i=plus aria-label=新しいチャット onclick="openChat()"></button></header>
 <div id=tabs role=group aria-label="チャット設定"><button data-i=key>API接続</button><button data-i=pen>カスタム指示</button><button data-i=talk>話し方</button><button data-i=book>参考プロンプト</button><button data-i=sliders>制作設定</button><button data-i=layers>モデル選択</button><button data-i=plus>ボタン作成</button><button data-i=tag>ワードバンク</button></div>
 <div id=wrap><div id=home><img src=/conet-512.png width=122 alt="Conet パンダ"><h1>今日は何を話そう？</h1><p>ちょっとした疑問も、ひらめきも、Conetと一緒に。</p><div id=ideas><button data-i=bulb style="--c:#da932b">アイデア出し</button><button data-i=pen style="--c:#8e74ce">文章を書く</button><button data-i=book style="--c:#309887">学習サポート</button><button data-i=code style="--c:#de7867">コードを書く</button></div></div><div id=feed></div></div>
 <section><div id=composerControls><div id=editing hidden><span>編集中 ・ 送信すると、この発言以降を同じ会話で書き直します。履歴の「…」から直前の編集を取り消せます。</span><button onclick="cancelEdit()">キャンセル</button></div><small id=searchNote hidden><span id=searchRoute></span> <button onclick="settings(4)">変更</button></small><div id=notice role=status></div><div id=toolShelf><div id=ruleBar role=group aria-label="追加ルール"></div><div id=quantities>
@@ -591,9 +591,10 @@ main #tabs:after{content:'';flex:100 1 0}
 .modelRow.broken>span{opacity:.6}#loadInfo button{margin-top:6px;border:1px solid #d6e3de}
  /* v49: 使えないモデル */
 /* v54: 通常チャット */
+.scopeNote{margin:4px 0;font-weight:600;color:var(--accent)}
 #plainMode{white-space:nowrap;padding:9px 10px;border:1px solid #ddcfb8}
 #plainMode[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:white;font-weight:600}
-body.plain #toolShelf,body.plain #pinStrip,body.plain #tabs button:nth-child(2),body.plain #tabs button:nth-child(3),body.plain #tabs button:nth-child(4),body.plain #tabs button:nth-child(7),body.plain #tabs button:nth-child(8){display:none!important}
+body.plain #toolShelf,body.plain #pinStrip,body.plain #tabs button:nth-child(4),body.plain #tabs button:nth-child(7),body.plain #tabs button:nth-child(8){display:none!important}
 body.plain #foldTools{visibility:hidden}
 #cfList input[data-account]{display:block;width:100%;margin:8px 0 6px}
 #picked .dead{color:#a33a2a;border-color:#dfb3aa}#dropDead{margin:8px 0 4px;border:1px solid #dfb3aa;color:#a33a2a;font-weight:700}#dropDead[hidden]{display:none}
@@ -616,4 +617,4 @@ body.plain #foldTools{visibility:hidden}
 #pixPrefs .row>*{margin-top:0;margin-bottom:0}#pixPrefs .row{align-items:center}#pixPrefs label .row *{font-weight:400}#pixPrefs>small{display:block;margin:4px 0 0}#pixPrefs>small:empty{display:none}#pixPrefs>small button{padding:4px 8px;display:inline-block}
 #pixPrefs textarea{border:1px solid var(--edge);border-radius:12px;padding:10px 12px;font-size:14px!important;line-height:1.5;resize:vertical}#pixPrefs{padding-bottom:0}#pixPrefs .pixBottom{position:sticky;bottom:0;background:#fbf6ee;padding:12px 0 16px;margin:14px 0 0;border-top:1px solid var(--edge);z-index:1}#pixPrefs .pixBottom small{flex:1;margin:0}#pixPrefs [data-p=save]{background:#176858;color:#fff;font-weight:700;padding:11px 22px}
 </style>
-<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=54"></script><script src="/computer.js?v=37"></script></html>
+<script src="/markdown.js?v=48"></script><script src="/store.js?v=48"></script><script src="/pixai.js?v=48"></script><script src="/app.js?v=55"></script><script src="/computer.js?v=37"></script></html>

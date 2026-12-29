@@ -88,7 +88,7 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 ## 通常チャット
 
-`localStorage.conetPlain`。通常チャットで送った発言は `plain:true` を持ち、`messagesFor` は指示（system）を付けない。続きの生成も同じ扱い。画面は `body.plain` で隠す。
+`localStorage.conetPlain`。通常チャットで送った発言は `plain:true` を持ち、`messagesFor` は `cfg.plainRules` と `cfg.plainTone` だけを付ける（初回に `rules`／`tone` をコピー。以後は別管理）。続きの生成も同じ扱い。画面は `body.plain` で隠す。
 
 ## 会話に使えないモデルの除外
 

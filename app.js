@@ -972,13 +972,23 @@ function thinkingOptions(service){
  const effort=deepEffort()
  return {think:effort!=='off',effort}
 }
+// 指示の欄が、どちらのチャット用かを表示する
+function showScope(){
+ for(const field of [rules,tone]){
+ let note=field.parentElement.querySelector('.scopeNote')
+ if(!note){note=document.createElement('p');note.className='scopeNote';field.before(note)}
+ // 説明文はプロンプトチャットの動きの説明なので、通常チャットでは隠す
+ if(note.previousElementSibling?.tagName==='P')note.previousElementSibling.hidden=plainOn()
+ note.textContent=plainOn()?'💬 通常チャット用です（プロンプトチャットとは別に保存されます）':'🎨 プロンプトチャット用です（通常チャットとは別に保存されます）'
+ }
+}
 function settings(i=0){
  dsThinking.hidden=provider()!=='dsKey'
  generalThinking.hidden=!dsThinking.hidden
  dsEffort.value=deepEffort()
  draft=choices.slice();source=provider()||'orKey';findModel.value='';warn.textContent=''
  for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();ownKeys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
- rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths};thinkDraft={...cfg.thinks}
+ rules.value=plainOn()?plainRules():cfg.rules||'';tone.value=plainOn()?plainTone():cfg.tone||'';showScope();think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths};thinkDraft={...cfg.thinks}
  refsList.replaceChildren();(cfg.refs||[]).forEach(addRef)
  ruleEditor.replaceChildren();(cfg.buttons||[]).forEach(addRule)
  if(!ruleEditor.children.length)addRule()
@@ -999,6 +1009,9 @@ save.onclick=async()=>{
  }
  if(editingBank&&bulkMode&&replaceBank.checked&&cfg.bank?.length&&serializeWords(bank)!==serializeWords(cfg.bank)&&!confirm('現在のワードバンク全'+cfg.bank.length+'件を、入力した'+bank.length+'件で置き換えますか？'))return
  let next={buttons,bank,refs,rules:rules.value,tone:tone.value,think:think.checked,dsEffort:dsEffort.value,search:webSearch.checked,unified:webSearch.checked,limit:Number(limit.value),limits:{...limitDraft},lengths:{...lengthDraft},thinks:{...thinkDraft}}
+ // 表示中の欄は、今のチャットの種類のほうに保存し、もう片方は変えない
+ if(plainOn())next={...next,rules:cfg.rules||'',tone:cfg.tone||'',plainRules:rules.value,plainTone:tone.value}
+ else if(cfg.plainRules!==undefined)next={...next,plainRules:cfg.plainRules,plainTone:cfg.plainTone}
  try{
  save.disabled=true
  const values={tavKey:tavKey.value.trim(),...(vault.pixKey?{pixKey:vault.pixKey}:{})}
@@ -1034,8 +1047,11 @@ const textOf=content=>Array.isArray(content)?content.filter(x=>x.type==='text').
 function messagesFor(history,custom=cfg.rules||'',images=new Map()){
  const latest=history.at(-1)||{}
  const turns=history.filter(m=>!m.failed&&!m.job).map(m=>({role:m.role,content:images.has(m)?[{type:'text',text:m.content},{type:'image_url',image_url:{url:images.get(m)}}]:m.content}))
- // 通常チャットの発言には、指示を一切付けない
- if(latest.plain)return turns
+ // 通常チャットの発言には、通常チャット用のカスタム指示と話し方だけを付ける
+ if(latest.plain){
+ const system=[plainRules()&&'【カスタム指示】\n'+plainRules(),plainTone()&&'話し方：'+plainTone()].filter(Boolean).join('\n')
+ return [...(system?[{role:'system',content:system}]:[]),...turns]
+ }
  const refs=cfg.refs?.map(r=>[r.title,r.body,r.on!==false])
  const content=[
  custom&&'【Conetの共通カスタム指示・最優先】\n'+custom+'\n【共通カスタム指示ここまで】',
@@ -1596,8 +1612,17 @@ bindScale(chatScale,chatValue,chatLess,chatMore,chatReset,'conetChatScale')
 bindScale(toolsScale,toolsValue,toolsLess,toolsMore,toolsReset,'conetToolsScale')
 // 通常チャット：指示とそのためのボタンを外して、そのまま会話する
 function plainOn(){return localStorage.conetPlain==='on'}
+// 通常チャット用の指示は別に保管する。まだ無いときは制作側の内容を引き継ぐ
+function plainRules(){return cfg.plainRules??cfg.rules??''}
+function plainTone(){return cfg.plainTone??cfg.tone??''}
+function seedPlain(){
+ if(cfg.plainRules!==undefined)return
+ cfg={...cfg,plainRules:plainRules(),plainTone:plainTone()}
+ localStorage.conetPrefs=JSON.stringify(cfg)
+}
 function applyPlain(){
  const on=plainOn()
+ if(on)seedPlain()
  document.body.classList.toggle('plain',on)
  plainMode.setAttribute('aria-pressed',String(on))
  q.placeholder=on?'通常チャット：話しかけてね':'Conet にメッセージを送る'
@@ -1605,7 +1630,7 @@ function applyPlain(){
 plainMode.onclick=()=>{
  localStorage.conetPlain=plainOn()?'off':'on'
  applyPlain();refresh()
- notice.textContent=plainOn()?'通常チャットにしました（カスタム指示などは送りません）':'制作モードに戻しました'
+ notice.textContent=plainOn()?'通常チャットにしました（通常チャット用のカスタム指示と話し方を使います）':'制作モードに戻しました'
  const shown=notice.textContent
  setTimeout(()=>{if(notice.textContent===shown)notice.textContent=''},2400)
 }
@@ -2017,7 +2042,7 @@ async function submitChat(random){
  const user={role:'user',content:input,spec},reply={role:'assistant',content:'',model:modelName,modelName:shortName(active()),service}
  const counts=[['カスタム指示',custom],['話し方',cfg.tone||''],['ボタン',cfg.buttons||[]],['ワードバンク',cfg.bank||[]],['参考プロンプト',cfg.refs||[]]]
  if(plain)user.plain=true
- else user.settingsSummary=counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
+ user.settingsSummary=plain?'カスタム指示 '+Array.from(plainRules()).length+'文字 ・ 話し方 '+Array.from(plainTone()).length+'文字':counts.map(([name,data])=>name+' '+(typeof data==='string'?Array.from(data).length+'文字':data.length+'件')).join(' ・ ')
  if(idx>=0)user.edited=true
  feed.querySelectorAll('.regen,.endInfo').forEach(b=>b.remove())
  bubble(user);let out=bubble({role:'assistant',content:''})
