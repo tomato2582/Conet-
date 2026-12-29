@@ -12,13 +12,13 @@ cfg.unified??=!!cfg.search&&!!cfg.external
 const providers={
  orKey:[orList,'openrouter/free'],dsKey:[dsList,'deepseek-flash'],
  nvKey:[nvList,'nvidia/nemotron-3.5-super-vl-120b-a12b'],ocKey:[ocList,'orcarouter/free'],vgKey:[vgList,''],
- gmKey:[gmList,''],plKey:[plList,''],cfKey:[cfList,''],msKey:[msList,'']
+ gmKey:[gmList,''],plKey:[plList,''],cfKey:[cfList,''],msKey:[msList,''],opKey:[opList,'']
 }
-const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter',vgKey:'Vercel AI',gmKey:'Gemini',plKey:'Pollinations',cfKey:'Cloudflare',msKey:'ModelScope'}
+const names={orKey:'OpenRouter',dsKey:'DeepSeek',nvKey:'NVIDIA',ocKey:'OrcaRouter',vgKey:'Vercel AI',gmKey:'Gemini',plKey:'Pollinations',cfKey:'Cloudflare',msKey:'ModelScope',opKey:'OpenRouter 有料'}
 // 料金表示（Vercel：100万トークンあたりの米ドル）と、クレジット制の残り
 const usd=n=>n==null||!Number.isFinite(n)?'?':n===0?'$0':n<0.01?'$'+Number(n.toPrecision(2)):'$'+(Math.round(n*100)/100).toFixed(2)
 const priceText=m=>m.price?'入力'+usd(m.price.in)+'・出力'+usd(m.price.out)+'／100万トークン':''
-const creditText=m=>m.provider==='plKey'?(m.credit==='free'?'完全無料'+(m.community?'（コミュニティ運営）':''):'🌱 無料クレジットを優先して消費'):m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
+const creditText=m=>m.provider==='plKey'?(m.credit==='free'?'完全無料'+(m.community?'（コミュニティ運営）':''):'🌱 無料クレジットを優先して消費'):m.provider==='opKey'?'💳 従量課金':m.provider!=='vgKey'?'':m.credit==='free'?'無料クレジット可':m.credit==='paid'?'有料クレジットのみ':'クレジット区分は要確認（キー登録で判定）'
 const money=b=>b?(b.currency==='CNY'?'¥':'$')+b.amount.toFixed(Math.abs(b.amount)<100?4:2)+(b.currency&&!['USD','CNY'].includes(b.currency)?' '+b.currency:''):''
 const uid=m=>m.provider+'|'+m.id
 // 呼び出せなかった（gone・3日）／提供元で一時停止中だった（down・1時間）モデルを覚えて一覧に表示する
@@ -56,9 +56,9 @@ function toEnd(){stick=true;wrap.scrollTop=wrap.scrollHeight;lastTop=wrap.scroll
 let choices=JSON.parse(localStorage.conetModels||'[]'),draft=[],source='orKey',vault={},requestNumber=0
 choices=choices.filter(m=>{
  if(m.provider==='dsKey')return ['deepseek-flash','deepseek-v4-pro'].includes(m.id)
- if(m.provider==='vgKey')return m.chat!==false
+ if(m.provider==='vgKey'||m.provider==='opKey')return m.chat!==false
  return m.rate==='無料'&&m.chat!==false&&['orKey','nvKey','ocKey','gmKey','plKey','cfKey','msKey'].includes(m.provider)
-}).map(m=>({...m,rate:m.provider==='dsKey'||m.provider==='vgKey'?'有料':'無料'}))
+}).map(m=>({...m,rate:['dsKey','vgKey','opKey'].includes(m.provider)?'有料':'無料'}))
 localStorage.conetModels=JSON.stringify(choices)
 const active=()=>choices.find(m=>uid(m)===model.value)
 const LIMITS=[1024,2048,4096,8192,16384,32768]
@@ -100,8 +100,8 @@ function renderModelLimits(){
 }
 const provider=()=>active()?.provider
 const vision=()=>!!active()&&active().image===true
-const serviceOrder=['orKey','gmKey','plKey','cfKey','msKey','nvKey','ocKey','vgKey','dsKey']
-const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':k==='vgKey'?' Gateway · クレジット消費':k==='gmKey'?' · 無料枠のみ':k==='plKey'?' · 無料・🌱無料クレジットのみ':k==='cfKey'?' · 無料枠（1日1万Neurons）':k==='msKey'?' · 無料（Magicube）':' · 無料のみ（送信時確認）')
+const serviceOrder=['orKey','gmKey','plKey','cfKey','msKey','nvKey','ocKey','opKey','vgKey','dsKey']
+const groupTitle=k=>names[k]+(k==='dsKey'?' 公式 · 有料':k==='opKey'?' · 従量課金（クレジット消費）':k==='vgKey'?' Gateway · クレジット消費':k==='gmKey'?' · 無料枠のみ':k==='plKey'?' · 無料・🌱無料クレジットのみ':k==='cfKey'?' · 無料枠（1日1万Neurons）':k==='msKey'?' · 無料（Magicube）':' · 無料のみ（送信時確認）')
 // Approximate family order based on the Dec 2026 Artificial Analysis v5 leaderboard.
 // Routes and untested families have separate buckets.
 const families=[
@@ -165,7 +165,7 @@ model.onclick=()=>{
  heading.textContent=groupTitle(k);group.append(heading)
  for(const m of members){
  const row=document.createElement('button'),selected=uid(m)===model.value
- row.textContent=shortName(m)+(m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(m.provider==='plKey'&&m.credit==='quest'?' 🌱':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(['vgKey','plKey'].includes(m.provider)?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
+ row.textContent=shortName(m)+(m.provider==='opKey'||m.provider==='vgKey'&&m.credit==='paid'?' 💳':'')+(m.provider==='plKey'&&m.credit==='quest'?' 🌱':'')+(brokenText(m)?'　'+brokenText(m):'');row.title=m.id+(m.price?'\n'+priceText(m):'')+(['vgKey','plKey','opKey'].includes(m.provider)?'\n'+creditText(m):'');row.setAttribute('aria-pressed',String(selected))
  if(members.some(other=>other!==m&&shortName(other)===shortName(m)))row.textContent+=' · '+m.id
  if(selected)focusRow=row
  row.onclick=()=>{model.value=uid(m);localStorage.conetSelected=model.value;paintSelection();modelMenu.close();refresh()}
@@ -217,7 +217,7 @@ function drawModels(){
  row.className='modelRow'
  const on=draft.some(d=>uid(d)===uid(m))
  label.textContent=shortName(m)
- info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'||m.provider==='plKey'&&m.credit==='quest'?creditText(m)+' ・ '+priceText(m):m.provider==='plKey'?creditText(m):m.provider==='gmKey'?'無料枠':m.provider==='msKey'?'無料（Magicube）':m.provider==='cfKey'?'無料枠'+(m.price?.in!=null?' ・ '+priceText(m):''):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
+ info.textContent=names[m.provider]+' ・ '+(shortName(m)!==m.id?m.id+' ・ ':'')+(m.provider==='vgKey'||m.provider==='opKey'||m.provider==='plKey'&&m.credit==='quest'?creditText(m)+' ・ '+priceText(m):m.provider==='plKey'?creditText(m):m.provider==='gmKey'?'無料枠':m.provider==='msKey'?'無料（Magicube）':m.provider==='cfKey'?'無料枠'+(m.price?.in!=null?' ・ '+priceText(m):''):m.rate)+' ・ '+(m.image===null?'画像要確認':m.image?'画像対応':'テキスト')+(m.chat===false?' ・ 会話非対応':'')+(brokenText(m)?' ・ '+brokenText(m):'')
  if(brokenOf(m)||isWeak(m))row.classList.add('broken')
  b.textContent=on?'−':'＋';b.className=on?'minus':''
  b.ariaLabel=m.id+(on?'を解除':'を追加')
@@ -247,7 +247,8 @@ async function loadModels(){
  loadInfo.textContent='DeepSeek公式 ・ 有料の2モデル'
  drawModels();return
  }
- const pool=formKeys(providers[service][0])
+ let pool=formKeys(providers[service][0])
+ if(!pool.length&&service==='opKey')pool=formKeys(orList)
  if(!pool.length)pool.push('')
  let status,reason=''
  for(const key of pool){
@@ -258,12 +259,12 @@ async function loadModels(){
  if(!r.ok){reason=(await r.json().catch(()=>null))?.error||'';if(seq!==requestNumber)return;continue}
  const data=await r.json()
  if(seq!==requestNumber)return
- const unique=new Map(data.models.filter(m=>service==='vgKey'||m.rate==="無料").map(m=>[m.id,{...m,provider:service}]))
+ const unique=new Map(data.models.filter(m=>service==='vgKey'||service==='opKey'||m.rate==="無料").map(m=>[m.id,{...m,provider:service}]))
  draft=applyCatalog(draft,service,{models:[...unique.values()],hidden:data.hidden})
  if(!unique.size){loadInfo.textContent='無料の会話モデルを確認できません。料金情報のないモデルは除外します。';drawModels();return}
  available=Array.from(unique.values())
 
- loadInfo.textContent=(service==='vgKey'?'会話モデル '+available.length+'件（無料クレジット可 '+available.filter(m=>m.credit==='free').length+'件）':service==='plKey'?'無料で使える '+available.length+'件（完全無料 '+available.filter(m=>m.credit==='free').length+'件・🌱無料クレジット '+available.filter(m=>m.credit==='quest').length+'件）':service==='gmKey'?'無料枠のモデル '+available.length+'件':service==='cfKey'?'無料枠で使えるモデル '+available.length+'件':service==='msKey'?'Magicubeで使えるモデル '+available.length+'件':'無料 '+available.length+'件')+' ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')+(service==='plKey'?'\n🌱は無料クレジットを先に使いますが、足りないときに有料残高があると、そちらから引かれます。初回購入まで無料クレジットが使えないアカウントもあります。':'')
+ loadInfo.textContent=(service==='vgKey'?'会話モデル '+available.length+'件（無料クレジット可 '+available.filter(m=>m.credit==='free').length+'件）':service==='plKey'?'無料で使える '+available.length+'件（完全無料 '+available.filter(m=>m.credit==='free').length+'件・🌱無料クレジット '+available.filter(m=>m.credit==='quest').length+'件）':service==='gmKey'?'無料枠のモデル '+available.length+'件':service==='cfKey'?'無料枠で使えるモデル '+available.length+'件':service==='msKey'?'Magicubeで使えるモデル '+available.length+'件':service==='opKey'?'有料モデル '+available.length+'件':'無料 '+available.length+'件')+' ・ '+new Date().toLocaleTimeString('ja-JP')+' 更新'+(key?'':' ・ 公開一覧')+(service==='plKey'?'\n🌱は無料クレジットを先に使いますが、足りないときに有料残高があると、そちらから引かれます。初回購入まで無料クレジットが使えないアカウントもあります。':'')
  drawModels();return
  }catch{if(seq!==requestNumber)return}
  }
@@ -361,7 +362,9 @@ async function restoreKeys(){
  }catch{notice.textContent='キーを復元できませんでした。ブラウザのサイトデータ設定を確認してください。'}
 }
 const browserId=localStorage.conetBrowser||(localStorage.conetBrowser=crypto.randomUUID())
-function keys(ds){return (vault[ds]||'').split('\n').filter(Boolean)}
+// OpenRouter 有料の欄が空なら、無料側に登録した OpenRouter のキーを使う
+function ownKeys(ds){return (vault[ds]||'').split('\n').filter(Boolean)}
+function keys(ds){const own=ownKeys(ds);return own.length||ds!=='opKey'?own:ownKeys('orKey')}
 function token(){return keys(provider())[0]}
 function checkPayload(payload){
  if(new Blob([JSON.stringify(payload)]).size>4250000)throw Error('全件を含む送信データが容量上限を超えました。自動で省略せず送信を中止しました。')
@@ -974,7 +977,7 @@ function settings(i=0){
  generalThinking.hidden=!dsThinking.hidden
  dsEffort.value=deepEffort()
  draft=choices.slice();source=provider()||'orKey';findModel.value='';warn.textContent=''
- for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();keys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
+ for(let ds of Object.keys(providers)){let list=providers[ds][0];list.replaceChildren();ownKeys(ds).forEach(k=>addKey(ds,k));if(!list.children.length)addKey(ds)}
  rules.value=cfg.rules||'';tone.value=cfg.tone||'';think.checked=!!cfg.think;webSearch.checked=cfg.unified;tavKey.value=vault.tavKey||"";tavStatus.textContent="";limit.value=cfg.limit||'';limitDraft={...cfg.limits};lengthDraft={...cfg.lengths};thinkDraft={...cfg.thinks}
  refsList.replaceChildren();(cfg.refs||[]).forEach(addRef)
  ruleEditor.replaceChildren();(cfg.buttons||[]).forEach(addRule)

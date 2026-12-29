@@ -677,3 +677,22 @@ test('ModelScope：呼び出せないモデルの401は、キーの間違いで�
  const p=await call({provider:'msKey',model:'Qwen/x',messages:[{role:'user',content:'a'}],probe:true},'Bearer ms-y')
  assert.equal(JSON.parse(p.out).kind,'gone')
 })
+
+// ---- OpenRouter 有料（v53） ----
+const opModels={data:[['a/paid','0.000001','0.000002'],['a/free:free','0','0'],['openrouter/auto','-1','-1']].map(([id,p,c])=>({id,pricing:{prompt:p,completion:c},architecture:{input_modalities:['text'],output_modalities:['text']}}))}
+const opMock=()=>mock(url=>url.endsWith('/credits')?json({data:{total_credits:10,total_usage:4}}):url.includes('/models')?json(opModels):stream([{choices:[{delta:{content:'やあ'}}]},{choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5,cost:0.01}},'[DONE]']))
+test('OpenRouter有料：料金のあるモデルだけを出し、料金上限を付けずに送り、消費と残りを返す',async()=>{
+ opMock()
+ const list=JSON.parse((await call({provider:'opKey',catalog:true},'Bearer sk-p')).out)
+ assert.deepEqual(list.models.map(m=>[m.id,m.rate,m.price.in]),[['a/paid','有料',1]])
+ const r=await call({provider:'opKey',model:'a/paid',messages:[{role:'user',content:'a'}]},'Bearer sk-p')
+ assert.equal(text(r.out),'やあ')
+ assert.equal(JSON.parse(calls.find(c=>c.url.endsWith('/chat/completions')).init.body).provider,undefined)
+ const meta=events(r.out).find(e=>e.meta).meta
+ assert.equal(meta.cost.usd,0.01);assert.equal(meta.balance.amount,6)
+})
+test('OpenRouter無料側では、有料モデルを今までどおり送らない',async()=>{
+ opMock()
+ const r=await call({provider:'orKey',model:'a/paid',messages:[{role:'user',content:'a'}]},'Bearer sk-f')
+ assert.equal(r.code,422);assert.ok(!calls.some(c=>c.url.endsWith('/chat/completions')))
+})

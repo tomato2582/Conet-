@@ -1,6 +1,6 @@
 # Conet（コネット）
 
-ブラウザで動くAIチャットアプリです。OpenRouter・Gemini・Pollinations・Cloudflare Workers AI・ModelScope・NVIDIA・OrcaRouter の無料モデル、Vercel AI Gateway（クレジット）と DeepSeek 公式（有料）に、各自のAPIキーで接続します。画像生成用プロンプト作りのための「ボタン」「ワードバンク」「完全ランダム」などの道具もあります。
+ブラウザで動くAIチャットアプリです。OpenRouter・Gemini・Pollinations・Cloudflare Workers AI・ModelScope・OpenRouter（有料）・NVIDIA・OrcaRouter の無料モデル、Vercel AI Gateway（クレジット）と DeepSeek 公式（有料）に、各自のAPIキーで接続します。画像生成用プロンプト作りのための「ボタン」「ワードバンク」「完全ランダム」などの道具もあります。
 
 - 本番URL: https://conet-panda.vercel.app/
 - ホスティング: Vercel（チーム `totoma369147-5478s-projects`、プロジェクト `conet-panda`）

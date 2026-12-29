@@ -82,6 +82,10 @@ OpenRouter / Gemini / Pollinations / NVIDIA / OrcaRouter / Vercel AI Gateway / D
 
 接続先は国際版 `api-inference.modelscope.ai`。`/models` は鍵なしで取れるがIDだけなので、画像対応などは `modelscope.ai/api/v1/models/{id}` の `Tasks` で確かめる（`msTask`）。`:` を含むIDは外部の提供元向けなので除外。公開一覧には呼び出せないモデルも載るため、実際に使えた `deepseek-ai/` と `Qwen/` だけを表示する。鍵の確認は `openapi/v1/users/me`。消費量は公開されていないため、呼び出し回数（`meta.cost.calls`）を Magicube の幅（1回0.5〜2）で表示する。
 
+## OpenRouter 有料（opKey）
+
+無料側（orKey）とは別のサービス `openrouter-paid`。無料側だけに `provider.max_price=0` を付ける。一覧は料金がかかる文章モデル。画面の `keys('opKey')` は専用キーが無ければ orKey を使う。消費は応答の `usage.cost`、残りは `/credits`（読めなければ `/key` の `limit_remaining`）。
+
 ## 会話に使えないモデルの除外
 
 一覧（`catalog:true`）は `{models, hidden}` を返す。`hidden` は「モデルID → 外した理由」。
